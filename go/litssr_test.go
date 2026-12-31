@@ -183,10 +183,14 @@ func TestCloseRace(t *testing.T) {
 	}
 }
 
+// The benchmarks in this file track the historical Javy-engine series
+// (they predate the qjs engine and the default flip); they stay pinned
+// to EngineJavy so benchstat comparisons remain apples-to-apples.
+// qjs benchmarks live in go/qjs.
 func BenchmarkNew(b *testing.B) {
 	ctx := context.Background()
 	for range b.N {
-		r, err := New(ctx, testSource, 0)
+		r, err := NewWithEngine(ctx, testSource, 0, EngineJavy)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -197,7 +201,7 @@ func BenchmarkNew(b *testing.B) {
 }
 
 func BenchmarkRenderHTML(b *testing.B) {
-	r, err := New(context.Background(), testSource, 0)
+	r, err := NewWithEngine(context.Background(), testSource, 0, EngineJavy)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -216,7 +220,7 @@ func BenchmarkRenderHTML(b *testing.B) {
 }
 
 func BenchmarkRenderBatch(b *testing.B) {
-	r, err := New(context.Background(), testSource, 0)
+	r, err := NewWithEngine(context.Background(), testSource, 0, EngineJavy)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -234,5 +238,178 @@ func BenchmarkRenderBatch(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestEngineParity(t *testing.T) {
+	// Both engines must produce identical output for the same input.
+	inputs := []string{
+		`<test-card><h2 slot="header">Hi</h2><p>Body</p></test-card>`,
+		`<test-badge state="info">ok</test-badge>`,
+		`<test-sheet>styled</test-sheet>`,
+		`<unknown-el>hello</unknown-el>`,
+	}
+
+	renderAll := func(engine Engine) []string {
+		t.Helper()
+		r, err := NewWithEngine(context.Background(), testSource, 2, engine)
+		if err != nil {
+			t.Fatalf("NewWithEngine(%v): %v", engine, err)
+		}
+		defer r.Close(context.Background())
+
+		out := make([]string, len(inputs))
+		for i, in := range inputs {
+			got, err := r.RenderHTML(context.Background(), in)
+			if err != nil {
+				t.Fatalf("RenderHTML(%v, %d): %v", engine, i, err)
+			}
+			out[i] = got
+		}
+		return out
+	}
+
+	javyOut := renderAll(EngineJavy)
+	qjsOut := renderAll(EngineQjs)
+
+	for i := range inputs {
+		if javyOut[i] != qjsOut[i] {
+			t.Errorf("input %d: engine output mismatch\njavy: %s\nqjs:  %s", i, javyOut[i], qjsOut[i])
+		}
+	}
+}
+
+func TestEngineFromString(t *testing.T) {
+	cases := []struct {
+		in      string
+		want    Engine
+		wantErr bool
+	}{
+		{"javy", EngineJavy, false},
+		{"JAVY", EngineJavy, false},
+		{"qjs", EngineQjs, false},
+		{"QJS", EngineQjs, false},
+		{"v8", 0, true},
+	}
+	for _, tc := range cases {
+		got, err := EngineFromString(tc.in)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("EngineFromString(%q): expected error", tc.in)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("EngineFromString(%q): %v", tc.in, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("EngineFromString(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestNewFromFilesWithEngineQjs(t *testing.T) {
+	r, err := NewFromFilesWithEngine(context.Background(), []string{"testdata/test-components.ts"}, 1, EngineQjs)
+	if err != nil {
+		t.Fatalf("NewFromFilesWithEngine: %v", err)
+	}
+	defer r.Close(context.Background())
+
+	got, err := r.RenderHTML(context.Background(), `<test-card><h2 slot="header">Hi</h2><p>Body</p></test-card>`)
+	if err != nil {
+		t.Fatalf("RenderHTML: %v", err)
+	}
+	want := golden(t, "card")
+	if got != want {
+		t.Errorf("card mismatch\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestQjsWorkersDefaultAndPartialInitFailure(t *testing.T) {
+	// workers=0 defaults to NumCPU
+	r, err := NewWithEngine(context.Background(), testSource, 0, EngineQjs)
+	if err != nil {
+		t.Fatalf("NewWithEngine: %v", err)
+	}
+	defer r.Close(context.Background())
+
+	// A failing source with multiple workers must clean up partially
+	// started workers without deadlock.
+	_, err = NewWithEngine(context.Background(), "throw new Error('boom')", 4, EngineQjs)
+	if err == nil {
+		t.Fatal("expected error from throwing component source")
+	}
+}
+
+func TestNewWithEngineRejectsUnknownEngine(t *testing.T) {
+	_, err := NewWithEngine(context.Background(), testSource, 1, Engine(42))
+	if err == nil {
+		t.Fatal("expected error for unknown Engine value")
+	}
+}
+
+// TestNewFromFilesQjsTLAReject is a regression test for the double
+// async-IIFE wrap: a component whose top-level await rejects must fail
+// NewFromFilesWithEngine instead of yielding a silently broken renderer.
+func TestNewFromFilesQjsTLAReject(t *testing.T) {
+	_, err := NewFromFilesWithEngine(context.Background(), []string{"testdata/tla-reject-component.ts"}, 1, EngineQjs)
+	if err == nil {
+		t.Fatal("expected error from rejecting TLA component via NewFromFilesWithEngine")
+	}
+	if !strings.Contains(err.Error(), "tla-reject-boom") {
+		t.Errorf("expected error to mention 'tla-reject-boom', got: %v", err)
+	}
+}
+
+// TestRenderErrorParity pins the render-error contract across engines:
+// a component that throws during render produces Lit SSR error
+// placeholders (not a Go error), byte-identical across engines, and
+// the renderer stays usable afterwards.
+func TestRenderErrorParity(t *testing.T) {
+	cardInput := `<test-card><h2 slot="header">Hi</h2><p>Body</p></test-card>`
+	inputs := []string{`<throw-el></throw-el>`, cardInput}
+	outs := map[Engine][]string{}
+	for _, tc := range []struct {
+		engine Engine
+		name   string
+	}{
+		{EngineJavy, "javy"},
+		{EngineQjs, "qjs"},
+	} {
+		r, err := NewFromFilesWithEngine(context.Background(), []string{"testdata/throwing-component.ts", "testdata/test-components.ts"}, 1, tc.engine)
+		if err != nil {
+			t.Fatalf("%s: NewFromFilesWithEngine: %v", tc.name, err)
+		}
+		results := make([]string, len(inputs))
+		errs := make([]error, len(inputs))
+		for i, in := range inputs {
+			got, err := r.RenderHTML(context.Background(), in)
+			results[i] = got
+			errs[i] = err
+		}
+		if err := r.Close(context.Background()); err != nil {
+			t.Fatalf("%s: Close: %v", tc.name, err)
+		}
+		outs[tc.engine] = results
+		if errs[0] == nil {
+			t.Errorf("%s: expected error from throwing component render", tc.name)
+		}
+		if errs[1] != nil {
+			t.Fatalf("%s: renderer unusable after throwing render: %v", tc.name, errs[1])
+		}
+	}
+	// Throwing render output: empty on both engines.
+	if outs[EngineJavy][0] != outs[EngineQjs][0] {
+		t.Errorf("throwing render output mismatch\njavy: %q\nqjs:  %q", outs[EngineJavy][0], outs[EngineQjs][0])
+	}
+	// Recovery renders must produce the fully rendered card (DSD),
+	// not a passthrough of the input.
+	want := golden(t, "card")
+	if outs[EngineJavy][1] != want {
+		t.Errorf("javy recovery render is not the card golden\ngot:\n%s\nwant:\n%s", outs[EngineJavy][1], want)
+	}
+	if outs[EngineQjs][1] != want {
+		t.Errorf("qjs recovery render is not the card golden\ngot:\n%s\nwant:\n%s", outs[EngineQjs][1], want)
 	}
 }

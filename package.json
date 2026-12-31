@@ -69,17 +69,17 @@
     }
   },
   "dependencies": {
-    "@lit-labs/ssr": "^4.0.0",
-    "lit": "^3.3.0"
+    "@lit-labs/ssr": "4.1.0",
+    "lit": "3.3.3"
   },
   "devDependencies": {
     "@lit/ts-transformers": "^2.0.2",
-    "@rhds/elements": "^4.0.4",
-    "@rhds/tokens": "^3.0.2",
-    "@types/node": "^24.12.0",
-    "esbuild": "^0.27.0",
-    "tsx": "^4.19.0",
-    "typescript": "^5.9.3",
-    "wireit": "^0.14.12"
+    "@rhds/elements": "5.0.0",
+    "@rhds/tokens": "3.2.0",
+    "@types/node": "24.19.5",
+    "esbuild": "0.28.2",
+    "tsx": "4.23.18",
+    "typescript": "5.9.3",
+    "wireit": "0.15.0"
   }
 }

@@ -66,6 +66,39 @@ func TestStdinMode(t *testing.T) {
 	}
 }
 
+func TestStdinModeQjsEngine(t *testing.T) {
+	// stdin mode (the PHP/Drupal path) with --engine=qjs must produce
+	// the same golden output as the default engine.
+	input := "<test-card><h2 slot=\"header\">Hi</h2><p>Body</p></test-card>\x00"
+
+	cmd := exec.Command(binaryPath, "--skip-bundle", testdataPath("test-components.js"), "--engine=qjs")
+	cmd.Stdin = strings.NewReader(input)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("lit-ssr --engine=qjs exited with error: %v\nstderr: %s", err, stderr.String())
+	}
+
+	out := strings.TrimSuffix(stdout.String(), "\x00")
+	want, err := os.ReadFile(testdataPath("card.golden"))
+	if err != nil {
+		t.Fatalf("read golden: %v", err)
+	}
+	if out != string(want) {
+		t.Errorf("mismatch\ngot:\n%s\nwant:\n%s", out, string(want))
+	}
+}
+
+func TestStdinModeBadEngine(t *testing.T) {
+	cmd := exec.Command(binaryPath, "--skip-bundle", testdataPath("test-components.js"), "--engine=v8")
+	cmd.Stdin = strings.NewReader("<x></x>\x00")
+	if err := cmd.Run(); err == nil {
+		t.Fatal("expected non-zero exit for unknown engine in stdin mode")
+	}
+}
+
 func TestStdinMultiple(t *testing.T) {
 	input := "<test-badge state=\"success\">up</test-badge>\x00<test-sheet>styled</test-sheet>\x00"
 
@@ -159,6 +192,63 @@ func TestRenderSubcommand(t *testing.T) {
 		if info.Mode().Perm() != 0o640 {
 			t.Errorf("badge.html permissions: got %o, want 640", info.Mode().Perm())
 		}
+	}
+}
+
+func TestRenderSubcommandQjsEngine(t *testing.T) {
+	// Same golden output as the Javy engine, via --engine=qjs.
+	tmp := t.TempDir()
+
+	cardHTML := `<test-card><h2 slot="header">Hi</h2><p>Body</p></test-card>`
+	cardPath := filepath.Join(tmp, "card.html")
+	if err := os.WriteFile(cardPath, []byte(cardHTML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(binaryPath, "render",
+		"--skip-bundle", testdataPath("test-components.js"),
+		"--engine=qjs",
+		cardPath)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("lit-ssr render --engine=qjs exited with error: %v\nstderr: %s", err, stderr.String())
+	}
+
+	got, err := os.ReadFile(cardPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(testdataPath("card.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("card.html mismatch\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestRenderBadEngine(t *testing.T) {
+	// A real HTML file, so the failure can only come from engine
+	// selection -- not a missing input file.
+	htmlPath := filepath.Join(t.TempDir(), "x.html")
+	if err := os.WriteFile(htmlPath, []byte("<test-card>x</test-card>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(binaryPath, "render",
+		"--skip-bundle", testdataPath("test-components.js"),
+		"--engine=v8",
+		htmlPath)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err == nil {
+		t.Fatal("expected error for unknown engine")
+	}
+	if !strings.Contains(stderr.String(), "unknown engine") {
+		t.Errorf("expected stderr to report unknown engine, got: %s", stderr.String())
 	}
 }
 

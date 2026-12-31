@@ -73,6 +73,18 @@ await Promise.all([
     platform: 'node',
     plugins: [aliasIO('javy.ts'), stubNodeBuiltins],
   }),
+  // fastschema/qjs engine: global API instead of stdin/stdout protocol.
+  // Built directly into go/qjs/ so the //go:embed target can never go
+  // stale relative to src/qjs-entry.ts / src/qjs-polyfills.ts.
+  esbuild.build({
+    ...common,
+    format: 'iife',
+    globalName: 'LitSsrQjs',
+    entryPoints: ['src/qjs-entry.ts'],
+    outfile: 'go/qjs/lit-ssr-qjs.js',
+    platform: 'browser',
+    plugins: [stubNodeBuiltins],
+  }),
 ]);
 
-console.log('Built: runtime + bytecode + demo bundles for Node.js and Javy');
+console.log('Built: runtime + bytecode + demo bundles for Node.js and Javy; qjs bundle into go/qjs/');

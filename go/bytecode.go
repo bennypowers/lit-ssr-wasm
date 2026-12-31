@@ -151,7 +151,7 @@ func NewFromBytecode(ctx context.Context, bytecode []byte, workers int) (*Render
 		return nil, fmt.Errorf("litssr: compile plugin: %w", err)
 	}
 
-	r := &Renderer{
+	r := &javyRenderer{
 		runtime:  rt,
 		compiled: compiled,
 		work:     make(chan request),
@@ -168,10 +168,10 @@ func NewFromBytecode(ctx context.Context, bytecode []byte, workers int) (*Render
 		go r.runWorker(w)
 	}
 
-	return r, nil
+	return &Renderer{impl: r}, nil
 }
 
-func (r *Renderer) startBytecodeWorker(ctx context.Context, bytecode []byte, _ int) (*worker, error) {
+func (r *javyRenderer) startBytecodeWorker(ctx context.Context, bytecode []byte, _ int) (*worker, error) {
 	stdinR, stdinW := io.Pipe()
 	stdoutR, stdoutW := io.Pipe()
 	stderr := &stderrCollector{}

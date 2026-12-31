@@ -16,10 +16,10 @@ import (
 var testSource string
 
 var fixtures = map[string]string{
-	"card":           `<test-card><h2 slot="header">Hi</h2><p>Body</p></test-card>`,
-	"badge":          `<test-badge state="success">up</test-badge>`,
-	"sheet":          `<test-sheet>styled</test-sheet>`,
-	"passthrough":    `<unknown-el>hello</unknown-el>`,
+	"card":        `<test-card><h2 slot="header">Hi</h2><p>Body</p></test-card>`,
+	"badge":       `<test-badge state="success">up</test-badge>`,
+	"sheet":       `<test-sheet>styled</test-sheet>`,
+	"passthrough": `<unknown-el>hello</unknown-el>`,
 }
 
 func main() {

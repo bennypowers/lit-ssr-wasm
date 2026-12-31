@@ -51,14 +51,19 @@ content on first paint with zero layout shift.
 
 - [Node.js][nodejs] >= 22
 - [Go][golang] >= 1.25 (for the Go library)
-- [Javy][javy] >= 8.0 (only for the Javy WASM engine and the browser demo)
+- [Javy][javy] >= 8.0 (only to rebuild the Javy WASM engine or the browser demo)
 
 ### Install and Build
 
 ```sh
 npm install
-npm run build     # Builds engine bundles, WASM modules, and the demo site
+npm run build     # Builds the JS engine bundles (no Javy needed)
 ```
+
+The Go package embeds everything it needs: the qjs engine bundle is
+built directly into `go/qjs/`, and the Javy WASM modules are committed.
+After changing `src/qjs-entry.ts` or `src/qjs-polyfills.ts`, run
+`npm run build` to refresh the embedded qjs bundle.
 
 ### Test with Go
 
@@ -66,10 +71,14 @@ npm run build     # Builds engine bundles, WASM modules, and the demo site
 cd go && go test -v
 ```
 
-The Go package embeds everything it needs (the qjs engine bundle and the
-Javy WASM modules are committed), so no copy step is required. Rebuild
-the embedded qjs bundle after changing `src/qjs-entry.ts` or
-`src/qjs-polyfills.ts` with `npm run build`.
+### Rebuild the WASM engine or the demo (optional)
+
+```sh
+npm run build:all   # Also builds the Javy WASM modules and the demo site
+```
+
+`build:wasm` copies the rebuilt runtime WASM into `go/`, so the Javy
+engine's embedded artifact stays in sync. Requires Javy.
 
 ---
 

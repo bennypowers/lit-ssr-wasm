@@ -3,12 +3,15 @@ package litssr
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+
+	"bennypowers.dev/lit-ssr-wasm/go/qjs"
 )
 
 //go:embed testdata/test-components.js
@@ -411,5 +414,26 @@ func TestRenderErrorParity(t *testing.T) {
 	}
 	if outs[EngineQjs][1] != want {
 		t.Errorf("qjs recovery render is not the card golden\ngot:\n%s\nwant:\n%s", outs[EngineQjs][1], want)
+	}
+}
+
+func TestJavyCloseIsIdempotentAndRejectsRenders(t *testing.T) {
+	r, err := NewWithEngine(context.Background(), testSource, 1, EngineJavy)
+	if err != nil {
+		t.Fatalf("NewWithEngine: %v", err)
+	}
+
+	if err := r.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	// Double close must not panic.
+	if err := r.Close(context.Background()); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+	// Render after close returns ErrClosed, not a panic.
+	if _, err := r.RenderHTML(context.Background(), `<test-card>x</test-card>`); err == nil {
+		t.Fatal("expected error rendering after Close")
+	} else if !errors.Is(err, qjs.ErrClosed) {
+		t.Errorf("expected ErrClosed, got: %v", err)
 	}
 }

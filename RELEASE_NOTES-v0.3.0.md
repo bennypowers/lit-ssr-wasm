@@ -23,19 +23,20 @@ Both engines produce byte-identical output, verified by golden tests and cross-e
 - `NewWithEngine(ctx, source, workers, engine)` and `NewFromFilesWithEngine(ctx, files, workers, engine)`
 - `EngineFromString("qjs" | "javy")` for CLI-style engine names
 - Invalid engine values are now an error instead of a silent fallback to Javy
-- `qjs.ErrClosed`: renders after `Close` return a clean error instead of panicking; `Close` is idempotent on both paths
+- `qjs.ErrClosed`: renders after `Close` return a clean error instead of panicking; `Close` is idempotent on both engines
 
 ### CLI
 
 - `--engine=qjs` (default) or `--engine=javy` on both stdin mode and the `render` subcommand
-- Error messages no longer double-prefix, and a bad engine name is reported clearly
+- Engine-selection errors no longer double-prefix in CLI output, and a bad engine name is reported clearly
 
 ### Reliability fixes
 
 - A double-wrapped async component bundle could swallow init failures from rejecting top-level awaits; wrapping is now shared and idempotent (`internal/jswrap`)
 - The qjs `Close`/render race that could panic on a closed channel is fixed (the Javy engine carries the historical pattern and is unchanged)
 - The embedded qjs bundle is built directly into `go/qjs/` and declared as a build output, so it cannot go stale
-- The TextEncoder/TextDecoder polyfill now follows WHATWG replacement semantics exactly (lone surrogates, truncated and overlong sequences, leading BOM), verified byte-for-byte against the native decoder
+- `npm run build` no longer requires Javy: it builds the JS engine bundles only. `npm run build:all` opts into the Javy WASM engine and demo builds, and copies the rebuilt runtime WASM into `go/`
+- The TextEncoder/TextDecoder polyfill now follows WHATWG replacement semantics exactly (lone surrogates, truncated and overlong sequences, leading BOM), verified byte-for-byte against the native decoder for non-streaming input (the polyfill does not implement the `stream` option)
 
 ### Dependency updates
 

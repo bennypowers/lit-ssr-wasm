@@ -61,9 +61,10 @@ jobs:
           GOMAXPROCS: '2'
 
       - name: Bench baseline (qjs engine)
-        working-directory: baseline/go/qjs
+        working-directory: baseline
         run: |
-          if [ -f go.mod ]; then
+          if [ -f go/qjs/go.mod ]; then
+            cd go/qjs
             go test -run '^$' -bench . -benchtime ${{ inputs.benchtime }} -count ${{ inputs.count }} ./... > /tmp/baseline-qjs.txt
           else
             echo "no qjs module on baseline ref" > /tmp/baseline-qjs.txt
@@ -79,9 +80,10 @@ jobs:
           GOMAXPROCS: '2'
 
       - name: Bench candidate (qjs engine)
-        working-directory: candidate/go/qjs
+        working-directory: candidate
         run: |
-          if [ -f go.mod ]; then
+          if [ -f go/qjs/go.mod ]; then
+            cd go/qjs
             go test -run '^$' -bench . -benchtime ${{ inputs.benchtime }} -count ${{ inputs.count }} ./... > /tmp/candidate-qjs.txt
           else
             echo "no qjs module on candidate ref" > /tmp/candidate-qjs.txt

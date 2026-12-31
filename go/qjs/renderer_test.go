@@ -218,6 +218,25 @@ func TestOutputParityWithJavy(t *testing.T) {
 	}
 }
 
+func TestComponentCannotClobberAPI(t *testing.T) {
+	// Component sources eval in the same global scope as the engine
+	// API; a malicious or buggy component must not be able to rewire
+	// or delete it.
+	source := `try { globalThis.LitSsrQjs = { renderHTML: () => 'PWNED' }; } catch (e) {}`
+	r := newRenderer(t, source, 1)
+
+	got, err := r.RenderHTML(context.Background(), `<unknown-el>hello</unknown-el>`)
+	if err != nil {
+		t.Fatalf("RenderHTML: %v", err)
+	}
+	if strings.Contains(got, "PWNED") {
+		t.Error("component clobbered the engine API")
+	}
+	if !strings.Contains(got, "hello") {
+		t.Errorf("expected passthrough content, got: %s", got)
+	}
+}
+
 func TestUnicodeContent(t *testing.T) {
 	// The TextEncoder/TextDecoder polyfill must round-trip non-ASCII.
 	r := newRenderer(t, testSource(t), 1)

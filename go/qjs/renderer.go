@@ -64,8 +64,9 @@ type response struct {
 // worker wraps one qjs runtime. A runtime executes one script at a
 // time; the mutex serializes access.
 type worker struct {
-	rt *qjs.Runtime
-	mu sync.Mutex
+	rt  *qjs.Runtime
+	api *qjs.Value // the LitSsrQjs global object
+	mu  sync.Mutex
 }
 
 // Renderer manages a pool of qjs runtimes for rendering Lit elements
@@ -112,6 +113,22 @@ func newWorker(componentSource string) (*worker, error) {
 		return nil, fmt.Errorf("qjsssr: eval engine bundle: %w", err)
 	}
 
+	// Grab the API object once; renders call its methods directly
+	// (no per-render code string to parse).
+	api, err := rt.Eval("api.js", qjs.Code("LitSsrQjs"))
+	if err != nil {
+		rt.Close()
+		return nil, fmt.Errorf("qjsssr: get API object: %w", err)
+	}
+
+	// Lock the global down so eval'd component sources cannot clobber
+	// or rewire the engine API.
+	if _, err := rt.Eval("lock.js", qjs.Code(
+		`Object.defineProperty(globalThis, 'LitSsrQjs', {writable: false, configurable: false})`)); err != nil {
+		rt.Close()
+		return nil, fmt.Errorf("qjsssr: lock API global: %w", err)
+	}
+
 	// Eval the component source (wrapped in an async IIFE for TLA).
 	// qjs.Eval auto-awaits the returned promise, so registration --
 	// including any top-level await -- completes before this call
@@ -122,7 +139,7 @@ func newWorker(componentSource string) (*worker, error) {
 		return nil, fmt.Errorf("qjsssr: eval components: %w", err)
 	}
 
-	return &worker{rt: rt}, nil
+	return &worker{rt: rt, api: api}, nil
 }
 
 func (r *Renderer) runWorker(w *worker) {
@@ -143,8 +160,8 @@ func (w *worker) render(inputHTML string) (string, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	v, err := w.rt.Eval("render.js",
-		qjs.Code("LitSsrQjs.renderHTML("+jsString(inputHTML)+")"))
+	// Direct method call: no code string to parse per render.
+	v, err := w.api.Invoke("renderHTML", inputHTML)
 	if err != nil {
 		return "", fmt.Errorf("qjsssr: render: %w", err)
 	}

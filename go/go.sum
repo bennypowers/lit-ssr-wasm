@@ -1,7 +1,7 @@
-github.com/evanw/esbuild v0.27.4 h1:8opEixKkH9EDsdjxC/aPmpk1KPwQOcyknDo5m5xIFxI=
-github.com/evanw/esbuild v0.27.4/go.mod h1:D2vIQZqV/vIf/VRHtViaUtViZmG7o+kKmlBfVQuRi48=
-github.com/fastschema/qjs v0.1.1 h1:znLn4xmqvdBnjHnuKSk6kyX0St2tLbAUphWk3yjVQLA=
-github.com/fastschema/qjs v0.1.1/go.mod h1:ov5WuJ6EmLf5V/1Pe08FgwRy3m6wTTnE8Ii8IHPeSMM=
+github.com/evanw/esbuild v0.28.2 h1:A2uETn4jrQTcXaT/shwTDTYBxDjl7fV7nXmUrJxfA2w=
+github.com/evanw/esbuild v0.28.2/go.mod h1:D2vIQZqV/vIf/VRHtViaUtViZmG7o+kKmlBfVQuRi48=
+github.com/fastschema/qjs v0.2.2 h1:+Pfk/0dBvCsJtIbR+jo2y+AK1YTat6PrsfeZuYf3VmE=
+github.com/fastschema/qjs v0.2.2/go.mod h1:ov5WuJ6EmLf5V/1Pe08FgwRy3m6wTTnE8Ii8IHPeSMM=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/tetratelabs/wazero v1.9.0 h1:IcZ56OuxrtaEz8UYNRHBrUa9bYeX9oVY93KspZZBf/I=

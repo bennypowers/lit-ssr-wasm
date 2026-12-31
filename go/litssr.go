@@ -3,14 +3,14 @@
 //
 // Two engines are available:
 //
-//   - EngineJavy (default): a Javy-compiled QuickJS WASM module run
-//     under wazero, a pure-Go WASM runtime. No CGo, no Node.js
-//     sidecar -- a single embedded .wasm blob. Also powers the
-//     pre-compiled bytecode constructors (CompileSource,
-//     NewFromBytecode).
-//   - EngineQjs: the fastschema/qjs QuickJS-ng engine -- pure Go, no
-//     WASM artifacts, no external toolchain, faster worker init, and
-//     top-level await support without bytecode caveats.
+//   - EngineQjs (default): the fastschema/qjs QuickJS-ng engine --
+//     pure Go, no WASM artifacts, no external toolchain, faster
+//     worker init, and top-level await support without bytecode
+//     caveats.
+//   - EngineJavy: a Javy-compiled QuickJS WASM module run under
+//     wazero, a pure-Go WASM runtime. No CGo, no Node.js sidecar --
+//     a single embedded .wasm blob. Required for the pre-compiled
+//     bytecode constructors (CompileSource, NewFromBytecode).
 //
 // The renderer accepts bundled JavaScript component definitions at
 // construction time; custom element discovery happens inside the
@@ -27,9 +27,9 @@
 //
 //	html, err := renderer.RenderHTML(ctx, `<my-card>hello</my-card>`)
 //
-// To use the pure-Go qjs engine instead of the WASM runtime:
+// To use the Javy WASM engine instead of the default:
 //
-//	renderer, _ := litssr.NewWithEngine(ctx, string(source), 0, litssr.EngineQjs)
+//	renderer, _ := litssr.NewWithEngine(ctx, string(source), 0, litssr.EngineJavy)
 //
 // For faster worker init on the Javy engine, pre-compile source to
 // QuickJS bytecode:
@@ -118,15 +118,16 @@ type javyRenderer struct {
 type Engine int
 
 const (
-	// EngineJavy runs Lit SSR in a Javy-compiled QuickJS WASM module
-	// via wazero. The historical default. Supports the pre-compiled
-	// bytecode constructors (CompileSource/NewFromBytecode).
-	EngineJavy Engine = iota
 	// EngineQjs runs Lit SSR via the fastschema/qjs QuickJS-ng engine:
-	// pure Go, no WASM artifacts, no external toolchain. Faster init
-	// and on par or faster rendering on small-core hosts; somewhat
-	// slower renders on many-core hosts.
-	EngineQjs
+	// pure Go, no WASM artifacts, no external toolchain. The default:
+	// faster worker init and on par or faster rendering on the small-
+	// core hosts typical of PHP/Drupal deployments. Supports
+	// top-level await in components.
+	EngineQjs Engine = iota
+	// EngineJavy runs Lit SSR in a Javy-compiled QuickJS WASM module
+	// via wazero. The historical engine; still required for the
+	// pre-compiled bytecode constructors (CompileSource/NewFromBytecode).
+	EngineJavy
 )
 
 // rendererImpl is the internal contract shared by the engine
@@ -144,13 +145,13 @@ type Renderer struct {
 }
 
 // New creates a renderer pool from pre-bundled JavaScript using the
-// default engine (EngineJavy).
+// default engine (EngineQjs).
 // componentSource must be ready to eval -- no import/export statements,
 // no TypeScript syntax. Use NewFromFiles to bundle source files
 // automatically with esbuild.
 // If workers is 0, defaults to runtime.NumCPU().
 func New(ctx context.Context, componentSource string, workers int) (*Renderer, error) {
-	return NewWithEngine(ctx, componentSource, workers, EngineJavy)
+	return NewWithEngine(ctx, componentSource, workers, EngineQjs)
 }
 
 // NewWithEngine creates a renderer pool using the given engine.
@@ -175,12 +176,12 @@ func NewWithEngine(ctx context.Context, componentSource string, workers int, eng
 }
 
 // NewFromFiles bundles JS/TS source files with esbuild and creates
-// a renderer pool using the default engine (EngineJavy).
+// a renderer pool using the default engine (EngineQjs).
 // Handles import/export statements, TypeScript, CSS module imports,
 // and lit-ssr-wasm shim bridging automatically.
 // If workers is 0, defaults to runtime.NumCPU().
 func NewFromFiles(ctx context.Context, files []string, workers int) (*Renderer, error) {
-	return NewFromFilesWithEngine(ctx, files, workers, EngineJavy)
+	return NewFromFilesWithEngine(ctx, files, workers, EngineQjs)
 }
 
 // NewFromFilesWithEngine bundles JS/TS source files with esbuild and

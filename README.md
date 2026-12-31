@@ -125,25 +125,27 @@ func main() {
 
 | Function | Description |
 |---|---|
-| `NewFromFiles(ctx, files, workers)` | Bundle source files with esbuild and create a renderer pool. Handles TS, CSS imports, lit shims. Uses the Javy engine. |
-| `New(ctx, source, workers)` | Create a renderer pool from pre-bundled JS. No esbuild. Uses the Javy engine. |
-| `NewWithEngine(ctx, source, workers, engine)` | Like `New`, but selects the engine: `litssr.EngineJavy` (default) or `litssr.EngineQjs`. |
+| `NewFromFiles(ctx, files, workers)` | Bundle source files with esbuild and create a renderer pool. Handles TS, CSS imports, lit shims. Uses the qjs engine. |
+| `New(ctx, source, workers)` | Create a renderer pool from pre-bundled JS. No esbuild. Uses the qjs engine. |
+| `NewWithEngine(ctx, source, workers, engine)` | Like `New`, but selects the engine: `litssr.EngineQjs` (default) or `litssr.EngineJavy`. |
 | `NewFromFilesWithEngine(ctx, files, workers, engine)` | Like `NewFromFiles`, but selects the engine. |
-| `NewFromBytecode(ctx, bytecode, workers)` | Create a renderer pool from pre-compiled QuickJS bytecode. Javy engine only. Fastest init. |
+| `NewFromBytecode(ctx, bytecode, workers)` | Create a renderer pool from pre-compiled QuickJS bytecode. Javy engine only. Fastest Javy init. |
 
 #### Engines
 
 Two interchangeable engines produce byte-identical output:
 
-- **javy** (default): Lit SSR runs in a Javy-compiled QuickJS WASM module
-  under wazero. Also powers the pre-compiled bytecode path.
-- **qjs**: Lit SSR runs via [fastschema/qjs][qjs] (QuickJS-ng): pure Go,
-  no WASM artifacts, no external toolchain. Faster worker init and on
-  par or faster rendering on small-core hosts; somewhat slower renders
-  on many-core hosts.
+- **qjs** (default): Lit SSR runs via [fastschema/qjs][qjs] (QuickJS-ng):
+  pure Go, no WASM artifacts, no external toolchain. Faster worker init
+  and on par or faster rendering on the small-core hosts typical of
+  PHP/Drupal deployments. Components may use top-level await.
+- **javy**: Lit SSR runs in a Javy-compiled QuickJS WASM module under
+  wazero. Also powers the pre-compiled bytecode path. Somewhat faster
+  renders on many-core hosts.
 
 ```go
-renderer, err := litssr.NewWithEngine(ctx, string(source), 0, litssr.EngineQjs)
+// explicit engine selection (New/NewFromFiles default to qjs)
+renderer, err := litssr.NewWithEngine(ctx, string(source), 0, litssr.EngineJavy)
 ```
 
 #### Bytecode compilation
@@ -199,12 +201,10 @@ renderer, err := litssr.NewFromBytecode(ctx, bytecode, 0)
 
 | Metric | Value |
 |---|---|
-| WASM module size | ~2 MB |
-| Cold start (pool init) | ~350ms |
-| Cold start (bytecode) | ~150ms |
-| Warm render (single) | ~0.32ms |
-| Batch of 50 | ~1ms total |
-| Go dependency | [wazero][wazero] only (pure Go, no CGo) |
+| qjs init (2 vCPU) | ~205ms |
+| Warm render, qjs (2 vCPU) | ~0.77ms |
+| Batch of 50, qjs (2 vCPU) | ~17.8ms |
+| Go dependency | [wazero][wazero] + [fastschema/qjs][qjs] (pure Go, no CGo) |
 
 ---
 
@@ -225,11 +225,8 @@ lit-ssr --dir ./components/
 # Pre-built bundle (skips esbuild)
 lit-ssr --skip-bundle dist/components.js
 
-# Pure-Go engine (no WASM artifacts, faster init)
-lit-ssr --engine=qjs --dir ./components/
-
-# The render subcommand accepts it too
-lit-ssr render --engine=qjs --dir ./components/ page.html
+# Pure-Go engine (default); the WASM engine is opt-in
+lit-ssr --engine=javy --dir ./components/
 ```
 
 The NUL-delimited protocol is transparent to callers (e.g. PHP, Ruby).

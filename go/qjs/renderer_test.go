@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func testSource(t *testing.T) string {
@@ -284,5 +285,31 @@ func TestComponentCannotMutateFrozenAPI(t *testing.T) {
 	}
 	if !strings.Contains(got, "hello") {
 		t.Errorf("expected passthrough content, got: %s", got)
+	}
+}
+
+func TestInitWatchdogAbortsHangingTLA(t *testing.T) {
+	// A never-settling top-level await must abort with a timeout error
+	// instead of hanging New forever.
+	oldTimeout := InitTimeout
+	InitTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { InitTimeout = oldTimeout })
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := New(context.Background(), "await new Promise(() => {});", 1)
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected timeout error from hanging TLA component")
+		}
+		if !strings.Contains(err.Error(), "timed out") {
+			t.Errorf("expected timeout error, got: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("New did not return within 5s; watchdog failed to abort")
 	}
 }

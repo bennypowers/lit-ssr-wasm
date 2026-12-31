@@ -5,9 +5,9 @@
 // NUL-terminated HTML from stdin, renders each with Declarative Shadow DOM,
 // and writes NUL-terminated results to stdout.
 //
-// Two engines are available via --engine: javy (default; a Javy-compiled
-// QuickJS WASM module) and qjs (pure Go via fastschema/qjs). Both produce
-// identical output.
+// Two engines are available via --engine: qjs (default; pure Go via
+// fastschema/qjs) and javy (a Javy-compiled QuickJS WASM module). Both
+// produce identical output.
 //
 // The render subcommand processes HTML files in-place, useful for SSG
 // post-processing workflows.
@@ -48,7 +48,7 @@ func stdinMain() int {
 	var engine string
 	flag.StringVar(&skipBundle, "skip-bundle", "", "path to a pre-bundled JS file (skips esbuild)")
 	flag.StringVar(&dir, "dir", "", "directory of component source files (*.ts, *.js)")
-	flag.StringVar(&engine, "engine", "javy", "render engine: javy (WASM, default) or qjs (pure Go)")
+	flag.StringVar(&engine, "engine", "qjs", "render engine: qjs (pure Go, default) or javy (WASM)")
 	flag.Parse()
 
 	ctx := context.Background()
@@ -93,7 +93,7 @@ func renderMain(args []string) int {
 	var engine string
 	fs.StringVar(&skipBundle, "skip-bundle", "", "path to a pre-bundled JS file (skips esbuild)")
 	fs.StringVar(&dir, "dir", "", "directory of component source files (*.ts, *.js)")
-	fs.StringVar(&engine, "engine", "javy", "render engine: javy (WASM, default) or qjs (pure Go)")
+	fs.StringVar(&engine, "engine", "qjs", "render engine: qjs (pure Go, default) or javy (WASM)")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0

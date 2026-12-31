@@ -12,7 +12,7 @@ var HYDRATE_INTERNALS_ATTR_PREFIX = globalThis.HYDRATE_INTERNALS_ATTR_PREFIX ?? 
 var ElementInternals = globalThis.ElementInternals ?? class ElementInternals2 {
 };
 
-// ../../lit-ssr-wasm/node_modules/@lit/reactive-element/node/css-tag.js
+// node_modules/@lit/reactive-element/node/css-tag.js
 var t = globalThis;
 var e = t.ShadowRoot && (void 0 === t.ShadyCSS || t.ShadyCSS.nativeShadow) && "adoptedStyleSheets" in Document.prototype && "replace" in CSSStyleSheet.prototype;
 var s = /* @__PURE__ */ Symbol();
@@ -57,7 +57,7 @@ var c = e || void 0 === t.CSSStyleSheet ? (t3) => t3 : (t3) => t3 instanceof CSS
   return r(e3);
 })(t3) : t3;
 
-// ../../lit-ssr-wasm/node_modules/@lit/reactive-element/node/reactive-element.js
+// node_modules/@lit/reactive-element/node/reactive-element.js
 var { is: h, defineProperty: r2, getOwnPropertyDescriptor: o2, getOwnPropertyNames: n2, getOwnPropertySymbols: a, getPrototypeOf: c2 } = Object;
 var l = globalThis;
 l.customElements ??= customElements2;
@@ -280,7 +280,7 @@ var g = class extends (globalThis.HTMLElement ?? HTMLElement) {
 };
 g.elementStyles = [], g.shadowRootOptions = { mode: "open" }, g[f("elementProperties")] = /* @__PURE__ */ new Map(), g[f("finalized")] = /* @__PURE__ */ new Map(), u?.({ ReactiveElement: g }), (l.reactiveElementVersions ??= []).push("2.1.2");
 
-// ../../lit-ssr-wasm/node_modules/lit-html/node/lit-html.js
+// node_modules/lit-html/node/lit-html.js
 var t2 = globalThis;
 var i2 = (t3) => t3;
 var s2 = t2.trustedTypes;
@@ -534,7 +534,7 @@ var B = (t3, i4, s4) => {
   return h3._$AI(t3), h3;
 };
 
-// ../../lit-ssr-wasm/node_modules/lit-element/lit-element.js
+// node_modules/lit-element/lit-element.js
 var s3 = globalThis;
 var i3 = class extends g {
   constructor() {

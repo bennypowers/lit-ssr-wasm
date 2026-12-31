@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	fqjs "github.com/fastschema/qjs"
 
@@ -27,6 +28,12 @@ var bundleSrc string
 // ErrClosed is returned by RenderHTML and RenderBatch after Close has
 // been called.
 var ErrClosed = errors.New("litssr: renderer closed")
+
+// InitTimeout bounds the component-source eval (including top-level
+// await) during worker startup. A never-settling promise aborts with
+// an error naming the timeout instead of hanging New forever. Tests
+// may override it.
+var InitTimeout = 30 * time.Second
 
 // wrapSourceForEval prepares a component bundle for eval: strip the
 // trailing esbuild export block and wrap in an async IIFE expression
@@ -65,8 +72,9 @@ type response struct {
 // serialized; fastschema/qjs additionally executes one script at a
 // time per runtime.
 type worker struct {
-	rt  *fqjs.Runtime
-	api *fqjs.Value // the LitSsrQjs global object
+	rt     *fqjs.Runtime
+	api    *fqjs.Value // the LitSsrQjs global object
+	cancel context.CancelFunc
 }
 
 // Renderer manages a pool of qjs runtimes for rendering Lit elements
@@ -90,7 +98,7 @@ func New(_ context.Context, componentSource string, workers int) (*Renderer, err
 	r := &Renderer{work: make(chan request)}
 
 	for i := range workers {
-		w, err := newWorker(componentSource)
+		w, err := newWorker(componentSource, InitTimeout)
 		if err != nil {
 			_ = r.Close(context.Background())
 			return nil, fmt.Errorf("litssr: start worker %d: %w", i, err)
@@ -103,14 +111,23 @@ func New(_ context.Context, componentSource string, workers int) (*Renderer, err
 	return r, nil
 }
 
-func newWorker(componentSource string) (*worker, error) {
-	rt, err := fqjs.New()
+func newWorker(componentSource string, timeout time.Duration) (*worker, error) {
+	// The runtime is bound to a cancellable context so a hung init
+	// (a top-level await that never settles) can be aborted: canceling
+	// makes the blocked Eval return ErrRuntimeUnusable. cancel is also
+	// the runtime's shutdown path, so Renderer.Close stays a clean
+	// teardown. CloseOnContextDone adds a per-call context check --
+	// one extra check per Eval/Invoke, not per JS operation.
+	runtimeCtx, cancel := context.WithCancel(context.Background())
+	rt, err := fqjs.New(fqjs.Option{Context: runtimeCtx, CloseOnContextDone: true})
 	if err != nil {
+		cancel()
 		return nil, fmt.Errorf("litssr: create runtime: %w", err)
 	}
 
 	// Load the engine bundle (shims + Lit SSR harness).
 	if _, err := rt.Eval("lit-ssr-qjs.js", fqjs.Code(bundleSrc)); err != nil {
+		cancel()
 		rt.Close()
 		return nil, fmt.Errorf("litssr: eval engine bundle: %w", err)
 	}
@@ -119,6 +136,7 @@ func newWorker(componentSource string) (*worker, error) {
 	// (no per-render code string to parse).
 	api, err := rt.Eval("api.js", fqjs.Code("LitSsrQjs"))
 	if err != nil {
+		cancel()
 		rt.Close()
 		return nil, fmt.Errorf("litssr: get API object: %w", err)
 	}
@@ -129,6 +147,7 @@ func newWorker(componentSource string) (*worker, error) {
 	lockdown := `Object.defineProperty(globalThis, 'LitSsrQjs', {writable: false, configurable: false});
 		Object.freeze(LitSsrQjs);`
 	if _, err := rt.Eval("lock.js", fqjs.Code(lockdown)); err != nil {
+		cancel()
 		rt.Close()
 		return nil, fmt.Errorf("litssr: lock API global: %w", err)
 	}
@@ -137,13 +156,32 @@ func newWorker(componentSource string) (*worker, error) {
 	// qjs.Eval auto-awaits the returned promise, so registration --
 	// including any top-level await -- completes before this call
 	// returns, and async failures surface as Eval errors.
+	// Watchdog: a component whose top-level await never settles would
+	// block this Eval forever; cancel the runtime context to abort.
+	timedOut := make(chan struct{}, 1)
+	timer := time.AfterFunc(timeout, func() {
+		timedOut <- struct{}{}
+		cancel()
+	})
+	defer timer.Stop()
 	if _, err := rt.Eval("components.js",
 		fqjs.Code("LitSsrQjs.initSource("+jsString(wrapSourceForEval(componentSource))+")")); err != nil {
+		cancel()
 		rt.Close()
+		select {
+		case <-timedOut:
+			return nil, fmt.Errorf("litssr: init timed out after %s (component top-level await never settled)", timeout)
+		default:
+		}
 		return nil, fmt.Errorf("litssr: eval components: %w", err)
 	}
 
-	return &worker{rt: rt, api: api}, nil
+	return &worker{rt: rt, api: api, cancel: cancel}, nil
+}
+
+func (w *worker) close() {
+	w.cancel()
+	w.rt.Close()
 }
 
 func (r *Renderer) runWorker(w *worker) {
@@ -249,7 +287,7 @@ func (r *Renderer) Close(_ context.Context) error {
 
 	r.wg.Wait()
 	for _, w := range r.workers {
-		w.rt.Close()
+		w.close()
 	}
 	return nil
 }

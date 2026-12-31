@@ -73,6 +73,16 @@ await Promise.all([
     platform: 'node',
     plugins: [aliasIO('javy.ts'), stubNodeBuiltins],
   }),
+  // fastschema/qjs engine: global API instead of stdin/stdout protocol
+  esbuild.build({
+    ...common,
+    format: 'iife',
+    globalName: 'LitSsrQjs',
+    entryPoints: ['src/qjs-entry.ts'],
+    outfile: 'dist/lit-ssr-qjs.js',
+    platform: 'browser',
+    plugins: [stubNodeBuiltins],
+  }),
 ]);
 
-console.log('Built: runtime + bytecode + demo bundles for Node.js and Javy');
+console.log('Built: runtime + bytecode + demo bundles for Node.js, Javy, and qjs');

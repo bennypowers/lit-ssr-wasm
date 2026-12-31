@@ -23,3 +23,21 @@ await esbuild.build({
 });
 
 console.log('Built test-components.js');
+
+// TLA component fixture for the qjs spike (bundled like test-components,
+// but the async IIFE wrap is applied by the Go host, as in bundle.go).
+await esbuild.build({
+  entryPoints: [resolve(import.meta.dirname!, 'tla-component.ts')],
+  outfile: resolve(import.meta.dirname!, 'tla-component.js'),
+  bundle: true,
+  format: 'esm',
+  target: 'es2022',
+  platform: 'node',
+  conditions: ['node'],
+  define: { 'process.env.NODE_ENV': '"production"' },
+  plugins: [litSsrWasmPlugin(), stubNodeBuiltins],
+  minify: false,
+  sourcemap: false,
+});
+
+console.log('Built tla-component.js');

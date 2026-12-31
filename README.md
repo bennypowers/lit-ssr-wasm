@@ -1,11 +1,12 @@
 # lit-ssr-wasm
 
-Server-side render [Lit][lit] web components from **any language** via
-WebAssembly.
+Server-side render [Lit][lit] web components from **any language**.
 
-The [`@lit-labs/ssr`][lit-ssr] rendering engine is compiled to WebAssembly via
-[Javy][javy] (QuickJS) and executed from Go using [wazero][wazero] -- a pure-Go
-WASM runtime with no CGo dependency.
+By default, [`@lit-labs/ssr`][lit-ssr] runs in [fastschema/qjs][qjs]
+(QuickJS-ng): pure Go, no CGo, no WASM artifacts, no external toolchain.
+An alternative [Javy][javy]-compiled QuickJS WASM engine, executed from Go
+via [wazero][wazero], is available for the bytecode path and workloads that
+favor it. Both engines produce byte-identical output.
 
 The result: **Declarative Shadow DOM** injected into your HTML on the server,
 giving users instant first paint with zero layout shift. No Node.js sidecar
@@ -26,9 +27,9 @@ WASI shim.
 2. **esbuild** bundles them automatically with the correct Lit SSR plugins
 3. **Pipe** HTML to stdin, get DSD-enhanced HTML from stdout
 
-The WASM module provides the SSR environment (DOM shims, `@lit-labs/ssr` render
-engine, `btoa`/`atob`, `URL`, `CSS`, etc.). esbuild bundles Lit and your
-component definitions into a self-contained script.
+The engine bundle provides the SSR environment (DOM shims, `@lit-labs/ssr`
+render engine, `btoa`/`atob`, `URL`, `CSS`, etc.). esbuild bundles Lit and
+your component definitions into a self-contained script.
 
 > **Note:** JavaScript dependencies referenced by your components (e.g. `lit`,
 > `@lit-labs/*`) must be installed and resolvable via `node_modules`. The Go
@@ -49,30 +50,35 @@ content on first paint with zero layout shift.
 ### Prerequisites
 
 - [Node.js][nodejs] >= 22
-- [Javy][javy] >= 8.0
 - [Go][golang] >= 1.25 (for the Go library)
+- [Javy][javy] >= 8.0 (only for the Javy WASM engine and the browser demo)
 
 ### Install and Build
 
 ```sh
 npm install
-npm run build     # Builds WASM module + demo site
+npm run build     # Builds engine bundles, WASM modules, and the demo site
 ```
 
 ### Test with Go
 
 ```sh
-cp dist/lit-ssr-runtime.wasm go/lit-ssr-runtime.wasm
 cd go && go test -v
 ```
+
+The Go package embeds everything it needs (the qjs engine bundle and the
+Javy WASM modules are committed), so no copy step is required. Rebuild
+the embedded qjs bundle after changing `src/qjs-entry.ts` or
+`src/qjs-polyfills.ts` with `npm run build`.
 
 ---
 
 ## Go Library
 
-The `go/` directory contains a self-contained Go package with the runtime WASM
-module embedded via `//go:embed`. The renderer manages a pool of warm WASM
-instances for concurrent rendering.
+The `go/` directory contains a self-contained Go package. The default qjs
+engine embeds a single prebuilt JS bundle; the Javy engine embeds its WASM
+module via `//go:embed`. Either way, the renderer manages a pool of warm
+engine instances for concurrent rendering.
 
 ```go
 package main

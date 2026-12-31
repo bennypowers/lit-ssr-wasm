@@ -1,4 +1,4 @@
-# lit-ssr-wasm v0.3.0 release notes
+# lit-ssr-wasm v0.6.0 release notes
 
 ## The headline: one static binary, zero WASM baggage, pure Go
 
@@ -48,7 +48,7 @@ Both engines produce byte-identical output, verified by golden tests and cross-e
 
 - **Breaking:** the default engine changed from Javy WASM to qjs. If you need the previous behavior, pass `litssr.EngineJavy` to `NewWithEngine` or `--engine=javy` to the CLI. Output is identical either way, so most consumers need no change.
 - The bytecode constructors (`CompileSource`, `CompileFiles`, `NewFromBytecode`) remain Javy-engine only; bytecode is tied to the Javy plugin's QuickJS build.
-- Go module tag: `go/v0.3.0` (bennypowers.dev/lit-ssr-wasm/go). The CLI binary is unchanged in protocol: NUL-delimited HTML in, NUL-delimited HTML out.
+- Go module tag: `go/v0.6.0` (bennypowers.dev/lit-ssr-wasm/go). The CLI binary is unchanged in protocol: NUL-delimited HTML in, NUL-delimited HTML out.
 - Error message prefixes from the qjs path are now `litssr:`; if you string-match on the old `litssr-qjs:` prefix from a pre-release build, update your matcher. (Backlit users are unaffected.)
 - fastschema/qjs is a v0.x dependency without a semver compatibility guarantee upstream; this release pins v0.2.2.
 

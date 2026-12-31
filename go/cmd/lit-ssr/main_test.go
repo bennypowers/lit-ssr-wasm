@@ -162,6 +162,51 @@ func TestRenderSubcommand(t *testing.T) {
 	}
 }
 
+func TestRenderSubcommandQjsEngine(t *testing.T) {
+	// Same golden output as the Javy engine, via --engine=qjs.
+	tmp := t.TempDir()
+
+	cardHTML := `<test-card><h2 slot="header">Hi</h2><p>Body</p></test-card>`
+	cardPath := filepath.Join(tmp, "card.html")
+	if err := os.WriteFile(cardPath, []byte(cardHTML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(binaryPath, "render",
+		"--skip-bundle", testdataPath("test-components.js"),
+		"--engine=qjs",
+		cardPath)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("lit-ssr render --engine=qjs exited with error: %v\nstderr: %s", err, stderr.String())
+	}
+
+	got, err := os.ReadFile(cardPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(testdataPath("card.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("card.html mismatch\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestRenderBadEngine(t *testing.T) {
+	cmd := exec.Command(binaryPath, "render",
+		"--skip-bundle", testdataPath("test-components.js"),
+		"--engine=v8",
+		filepath.Join(t.TempDir(), "x.html"))
+	err := cmd.Run()
+	if err == nil {
+		t.Fatal("expected error for unknown engine")
+	}
+}
+
 func TestRenderNoFiles(t *testing.T) {
 	cmd := exec.Command(binaryPath, "render", "--skip-bundle", testdataPath("test-components.js"))
 	var stderr bytes.Buffer

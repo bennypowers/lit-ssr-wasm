@@ -1,21 +1,22 @@
-// Package litssr provides Go bindings to a Lit SSR WASM module.
+// Package litssr provides Go bindings for server-side rendering Lit
+// components to HTML with Declarative Shadow DOM.
 //
-// It runs LitElement server-side rendering via a Javy-compiled QuickJS
-// WASM module, using wazero as a pure-Go WASM runtime. No CGo, no
-// Node.js sidecar -- just a single embedded .wasm blob.
+// Two engines are available:
+//
+//   - EngineJavy (default): a Javy-compiled QuickJS WASM module run
+//     under wazero, a pure-Go WASM runtime. No CGo, no Node.js
+//     sidecar -- a single embedded .wasm blob. Also powers the
+//     pre-compiled bytecode constructors (CompileSource,
+//     NewFromBytecode).
+//   - EngineQjs: the fastschema/qjs QuickJS-ng engine -- pure Go, no
+//     WASM artifacts, no external toolchain, faster worker init, and
+//     top-level await support without bytecode caveats.
 //
 // The renderer accepts bundled JavaScript component definitions at
-// construction time. Internally it uses the runtime WASM module, which
-// evaluates the JS source in QuickJS, registers custom elements, and
-// renders HTML with Declarative Shadow DOM.
-//
-// Custom element discovery happens inside the WASM runtime: any element
-// registered via customElements.define() is automatically rendered with
-// DSD. Unregistered elements pass through unchanged.
-//
-// Security: HTML input is passed through without sanitization. Callers
-// must ensure that input to RenderHTML and RenderBatch is trusted or
-// sanitized upstream to prevent XSS in the rendered output.
+// construction time; custom element discovery happens inside the
+// engine: any element registered via customElements.define() is
+// automatically rendered with DSD. Unregistered elements pass through
+// unchanged.
 //
 // Usage:
 //
@@ -26,7 +27,12 @@
 //
 //	html, err := renderer.RenderHTML(ctx, `<my-card>hello</my-card>`)
 //
-// For faster worker init, pre-compile source to QuickJS bytecode:
+// To use the pure-Go qjs engine instead of the WASM runtime:
+//
+//	renderer, _ := litssr.NewWithEngine(ctx, string(source), 0, litssr.EngineQjs)
+//
+// For faster worker init on the Javy engine, pre-compile source to
+// QuickJS bytecode:
 //
 //	bytecode, _ := litssr.CompileSource(ctx, source)
 //	renderer, _ := litssr.NewFromBytecode(ctx, bytecode, 0)
@@ -45,6 +51,8 @@ import (
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
+
+	"bennypowers.dev/lit-ssr-wasm/go/qjs"
 )
 
 //go:embed lit-ssr-runtime.wasm
@@ -95,9 +103,9 @@ func (s *stderrCollector) drain() string {
 	return out
 }
 
-// Renderer manages a pool of warm WASM instances for rendering Lit
+// javyRenderer manages a pool of warm WASM instances for rendering Lit
 // elements to HTML with Declarative Shadow DOM.
-type Renderer struct {
+type javyRenderer struct {
 	runtime  wazero.Runtime
 	compiled wazero.CompiledModule
 	workers  []*worker
@@ -106,28 +114,104 @@ type Renderer struct {
 	wasmWg   sync.WaitGroup // tracks WASM instance goroutines
 }
 
-// New creates a renderer pool from pre-bundled JavaScript.
+// Engine selects the JavaScript engine used for rendering.
+type Engine int
+
+const (
+	// EngineJavy runs Lit SSR in a Javy-compiled QuickJS WASM module
+	// via wazero. The historical default. Supports the pre-compiled
+	// bytecode constructors (CompileSource/NewFromBytecode).
+	EngineJavy Engine = iota
+	// EngineQjs runs Lit SSR via the fastschema/qjs QuickJS-ng engine:
+	// pure Go, no WASM artifacts, no external toolchain. Faster init
+	// and on par or faster rendering on small-core hosts; somewhat
+	// slower renders on many-core hosts.
+	EngineQjs
+)
+
+// rendererImpl is the internal contract shared by the engine
+// implementations.
+type rendererImpl interface {
+	RenderHTML(ctx context.Context, inputHTML string) (string, error)
+	RenderBatch(ctx context.Context, inputs []string) ([]string, error)
+	Close(ctx context.Context) error
+}
+
+// Renderer renders Lit elements to HTML with Declarative Shadow DOM
+// using the selected engine. Safe for concurrent use.
+type Renderer struct {
+	impl rendererImpl
+}
+
+// New creates a renderer pool from pre-bundled JavaScript using the
+// default engine (EngineJavy).
 // componentSource must be ready to eval -- no import/export statements,
 // no TypeScript syntax. Use NewFromFiles to bundle source files
 // automatically with esbuild.
 // If workers is 0, defaults to runtime.NumCPU().
 func New(ctx context.Context, componentSource string, workers int) (*Renderer, error) {
-	return createRenderer(ctx, componentSource, workers)
+	return NewWithEngine(ctx, componentSource, workers, EngineJavy)
+}
+
+// NewWithEngine creates a renderer pool using the given engine.
+// See New for the componentSource contract.
+func NewWithEngine(ctx context.Context, componentSource string, workers int, engine Engine) (*Renderer, error) {
+	switch engine {
+	case EngineQjs:
+		impl, err := qjs.New(ctx, componentSource, workers)
+		if err != nil {
+			return nil, err
+		}
+		return &Renderer{impl: impl}, nil
+	default:
+		impl, err := createRenderer(ctx, componentSource, workers)
+		if err != nil {
+			return nil, err
+		}
+		return &Renderer{impl: impl}, nil
+	}
 }
 
 // NewFromFiles bundles JS/TS source files with esbuild and creates
-// a renderer pool. Handles import/export statements, TypeScript,
-// CSS module imports, and lit-ssr-wasm shim bridging automatically.
+// a renderer pool using the default engine (EngineJavy).
+// Handles import/export statements, TypeScript, CSS module imports,
+// and lit-ssr-wasm shim bridging automatically.
 // If workers is 0, defaults to runtime.NumCPU().
 func NewFromFiles(ctx context.Context, files []string, workers int) (*Renderer, error) {
+	return NewFromFilesWithEngine(ctx, files, workers, EngineJavy)
+}
+
+// NewFromFilesWithEngine bundles JS/TS source files with esbuild and
+// creates a renderer pool using the given engine.
+// If workers is 0, defaults to runtime.NumCPU().
+func NewFromFilesWithEngine(ctx context.Context, files []string, workers int, engine Engine) (*Renderer, error) {
 	source, err := bundleFiles(files)
 	if err != nil {
 		return nil, err
 	}
-	return createRenderer(ctx, source, workers)
+	return NewWithEngine(ctx, source, workers, engine)
 }
 
-func createRenderer(ctx context.Context, componentSource string, workers int) (*Renderer, error) {
+// RenderHTML sends HTML to a worker and returns the rendered result.
+// Safe for concurrent use. Input HTML is not sanitized; callers must
+// ensure it is trusted to prevent XSS.
+func (r *Renderer) RenderHTML(ctx context.Context, inputHTML string) (string, error) {
+	return r.impl.RenderHTML(ctx, inputHTML)
+}
+
+// RenderBatch renders multiple HTML strings, distributing across workers.
+// Returns results in the same order as inputs. Input HTML is not sanitized;
+// callers must ensure it is trusted to prevent XSS.
+func (r *Renderer) RenderBatch(ctx context.Context, inputs []string) ([]string, error) {
+	return r.impl.RenderBatch(ctx, inputs)
+}
+
+// Close shuts down all workers and releases resources.
+func (r *Renderer) Close(ctx context.Context) error {
+	return r.impl.Close(ctx)
+}
+
+func createRenderer(ctx context.Context, componentSource string, workers int) (*javyRenderer, error) {
 	if workers <= 0 {
 		workers = runtime.NumCPU()
 	}
@@ -145,7 +229,7 @@ func createRenderer(ctx context.Context, componentSource string, workers int) (*
 		return nil, fmt.Errorf("litssr: compile WASM: %w", err)
 	}
 
-	r := &Renderer{
+	r := &javyRenderer{
 		runtime:  rt,
 		compiled: compiled,
 		work:     make(chan request),
@@ -165,7 +249,7 @@ func createRenderer(ctx context.Context, componentSource string, workers int) (*
 	return r, nil
 }
 
-func (r *Renderer) startWorker(ctx context.Context, source string, _ int) (*worker, error) {
+func (r *javyRenderer) startWorker(ctx context.Context, source string, _ int) (*worker, error) {
 	stdinR, stdinW := io.Pipe()
 	stdoutR, stdoutW := io.Pipe()
 	stderr := &stderrCollector{}
@@ -229,7 +313,7 @@ func (w *worker) init(source string) error {
 	return nil
 }
 
-func (r *Renderer) runWorker(w *worker) {
+func (r *javyRenderer) runWorker(w *worker) {
 	defer r.wg.Done()
 	for req := range r.work {
 		html, err := w.render(req.html)
@@ -264,7 +348,7 @@ func (w *worker) render(inputHTML string) (string, error) {
 // RenderHTML sends HTML to a worker and returns the rendered result.
 // Safe for concurrent use. Input HTML is not sanitized; callers must
 // ensure it is trusted to prevent XSS.
-func (r *Renderer) RenderHTML(ctx context.Context, inputHTML string) (string, error) {
+func (r *javyRenderer) RenderHTML(ctx context.Context, inputHTML string) (string, error) {
 	resp := make(chan response, 1)
 	select {
 	case r.work <- request{html: inputHTML, resp: resp}:
@@ -282,7 +366,7 @@ func (r *Renderer) RenderHTML(ctx context.Context, inputHTML string) (string, er
 // RenderBatch renders multiple HTML strings, distributing across workers.
 // Returns results in the same order as inputs. Input HTML is not sanitized;
 // callers must ensure it is trusted to prevent XSS.
-func (r *Renderer) RenderBatch(ctx context.Context, inputs []string) ([]string, error) {
+func (r *javyRenderer) RenderBatch(ctx context.Context, inputs []string) ([]string, error) {
 	results := make([]string, len(inputs))
 	resps := make([]chan response, len(inputs))
 
@@ -313,7 +397,7 @@ func (r *Renderer) RenderBatch(ctx context.Context, inputs []string) ([]string, 
 }
 
 // Close shuts down all workers and releases resources.
-func (r *Renderer) Close(ctx context.Context) error {
+func (r *javyRenderer) Close(ctx context.Context) error {
 	close(r.work)
 	r.wg.Wait() // wait for runWorker goroutines to drain
 	for _, w := range r.workers {
@@ -321,4 +405,17 @@ func (r *Renderer) Close(ctx context.Context) error {
 	}
 	r.wasmWg.Wait() // wait for WASM instances to finish
 	return r.runtime.Close(ctx)
+}
+
+// EngineFromString maps a CLI-style engine name ("javy", "qjs") to an
+// Engine. Unknown names are an error.
+func EngineFromString(name string) (Engine, error) {
+	switch strings.ToLower(name) {
+	case "javy", "":
+		return EngineJavy, nil
+	case "qjs":
+		return EngineQjs, nil
+	default:
+		return 0, fmt.Errorf("litssr: unknown engine %q (want %q or %q)", name, "javy", "qjs")
+	}
 }

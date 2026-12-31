@@ -38,13 +38,15 @@ func main() {
 func stdinMain() int {
 	var skipBundle string
 	var dir string
+	var engine string
 	flag.StringVar(&skipBundle, "skip-bundle", "", "path to a pre-bundled JS file (skips esbuild)")
 	flag.StringVar(&dir, "dir", "", "directory of component source files (*.ts, *.js)")
+	flag.StringVar(&engine, "engine", "javy", "render engine: javy (WASM) or qjs (pure Go)")
 	flag.Parse()
 
 	ctx := context.Background()
 
-	renderer, err := createRenderer(ctx, skipBundle, dir, flag.Args())
+	renderer, err := createRenderer(ctx, skipBundle, dir, flag.Args(), engine)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "lit-ssr: %v\n", err)
 		return 1
@@ -81,8 +83,10 @@ func renderMain(args []string) int {
 	fs.SetOutput(os.Stderr)
 	var skipBundle string
 	var dir string
+	var engine string
 	fs.StringVar(&skipBundle, "skip-bundle", "", "path to a pre-bundled JS file (skips esbuild)")
 	fs.StringVar(&dir, "dir", "", "directory of component source files (*.ts, *.js)")
+	fs.StringVar(&engine, "engine", "javy", "render engine: javy (WASM) or qjs (pure Go)")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -103,7 +107,7 @@ func renderMain(args []string) int {
 
 	ctx := context.Background()
 
-	renderer, err := createRenderer(ctx, skipBundle, dir, nil)
+	renderer, err := createRenderer(ctx, skipBundle, dir, nil, engine)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "lit-ssr render: %v\n", err)
 		return 1
@@ -185,7 +189,12 @@ func writeFileAtomic(dst string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-func createRenderer(ctx context.Context, skipBundle, dir string, args []string) (*litssr.Renderer, error) {
+func createRenderer(ctx context.Context, skipBundle, dir string, args []string, engineName string) (*litssr.Renderer, error) {
+	engine, err := litssr.EngineFromString(engineName)
+	if err != nil {
+		return nil, err
+	}
+
 	// --skip-bundle: pre-bundled JS, no esbuild
 	if skipBundle != "" {
 		if dir != "" || len(args) > 0 {
@@ -195,7 +204,7 @@ func createRenderer(ctx context.Context, skipBundle, dir string, args []string) 
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", skipBundle, err)
 		}
-		return litssr.New(ctx, string(data), 0)
+		return litssr.NewWithEngine(ctx, string(data), 0, engine)
 	}
 
 	// Collect files from --dir and/or positional args
@@ -246,7 +255,7 @@ func createRenderer(ctx context.Context, skipBundle, dir string, args []string) 
 		deduped = append(deduped, f)
 	}
 
-	return litssr.NewFromFiles(ctx, deduped, 0)
+	return litssr.NewFromFilesWithEngine(ctx, deduped, 0, engine)
 }
 
 func splitNul(data []byte, atEOF bool) (advance int, token []byte, err error) {

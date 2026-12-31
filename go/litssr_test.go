@@ -236,3 +236,41 @@ func BenchmarkRenderBatch(b *testing.B) {
 		}
 	}
 }
+
+func TestEngineParity(t *testing.T) {
+	// Both engines must produce identical output for the same input.
+	inputs := []string{
+		`<test-card><h2 slot="header">Hi</h2><p>Body</p></test-card>`,
+		`<test-badge state="info">ok</test-badge>`,
+		`<test-sheet>styled</test-sheet>`,
+		`<unknown-el>hello</unknown-el>`,
+	}
+
+	renderAll := func(engine Engine) []string {
+		t.Helper()
+		r, err := NewWithEngine(context.Background(), testSource, 2, engine)
+		if err != nil {
+			t.Fatalf("NewWithEngine(%v): %v", engine, err)
+		}
+		defer r.Close(context.Background())
+
+		out := make([]string, len(inputs))
+		for i, in := range inputs {
+			got, err := r.RenderHTML(context.Background(), in)
+			if err != nil {
+				t.Fatalf("RenderHTML(%v, %d): %v", engine, i, err)
+			}
+			out[i] = got
+		}
+		return out
+	}
+
+	javyOut := renderAll(EngineJavy)
+	qjsOut := renderAll(EngineQjs)
+
+	for i := range inputs {
+		if javyOut[i] != qjsOut[i] {
+			t.Errorf("input %d: engine output mismatch\njavy: %s\nqjs:  %s", i, javyOut[i], qjsOut[i])
+		}
+	}
+}

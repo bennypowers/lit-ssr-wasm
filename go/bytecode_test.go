@@ -1,3 +1,5 @@
+//go:build !qjs_only
+
 package litssr
 
 import (

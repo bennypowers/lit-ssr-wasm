@@ -21,7 +21,13 @@ func TestMain(m *testing.M) {
 	if runtime.GOOS == "windows" {
 		binaryPath += ".exe"
 	}
-	cmd := exec.Command("go", "build", "-o", binaryPath, ".")
+	buildCmd := []string{"build", "-o", binaryPath}
+	if !javyAvailable {
+		// Match the tags the test binary itself was built with, so the
+		// CLI tests exercise the slim (qjs_only) binary.
+		buildCmd = append(buildCmd, "-tags", "qjs_only")
+	}
+	cmd := exec.Command("go", buildCmd...)
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
 		panic("go build failed: " + err.Error())

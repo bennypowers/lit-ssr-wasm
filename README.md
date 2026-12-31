@@ -246,6 +246,33 @@ lit-ssr --engine=javy --dir ./components/
 
 The NUL-delimited protocol is transparent to callers (e.g. PHP, Ruby).
 
+### Slim build (qjs engine only)
+
+For deployments where binary size matters (PHP/Drupal hosts shipping the
+`lit-ssr` binary), a slim variant embeds only the qjs engine. Build it with
+the `qjs_only` build tag:
+
+```sh
+cd go
+make slim          # cross-compiles lit-ssr-slim-* into go/dist/bin/
+# or a single platform:
+CGO_ENABLED=0 go build -ldflags '-s -w' -tags qjs_only -o lit-ssr-slim ./cmd/lit-ssr
+```
+
+In the slim build the Javy WASM artifacts are not embedded, and the Javy-only
+APIs degrade to a clear error instead of pulling in the extra bytes:
+
+- CLI: `--engine=javy` fails with a message pointing at the `qjs_only` tag.
+- Go library: `NewWithEngine(..., EngineJavy)`, `CompileSource`,
+  `CompileFiles`, and `NewFromBytecode` return
+  `"litssr: Javy engine not available in this build; rebuild without the
+  qjs_only build tag..."`.
+
+Rendering with the default qjs engine is identical in both builds. Use the
+slim binary when consumers only ever render (the stdin NUL protocol or the
+`render` subcommand) and never need `--engine=javy` or pre-compiled
+bytecode. The default (untagged) build is unchanged and keeps both engines.
+
 ### SSR environment provided by the runtime
 
 The WASM module sets up these globals before evaluating consumer code:

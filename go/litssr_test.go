@@ -191,6 +191,7 @@ func TestCloseRace(t *testing.T) {
 // to EngineJavy so benchstat comparisons remain apples-to-apples.
 // qjs benchmarks live in go/qjs.
 func BenchmarkNew(b *testing.B) {
+	requireJavy(b)
 	ctx := context.Background()
 	for range b.N {
 		r, err := NewWithEngine(ctx, testSource, 0, EngineJavy)
@@ -204,6 +205,7 @@ func BenchmarkNew(b *testing.B) {
 }
 
 func BenchmarkRenderHTML(b *testing.B) {
+	requireJavy(b)
 	r, err := NewWithEngine(context.Background(), testSource, 0, EngineJavy)
 	if err != nil {
 		b.Fatal(err)
@@ -223,6 +225,7 @@ func BenchmarkRenderHTML(b *testing.B) {
 }
 
 func BenchmarkRenderBatch(b *testing.B) {
+	requireJavy(b)
 	r, err := NewWithEngine(context.Background(), testSource, 0, EngineJavy)
 	if err != nil {
 		b.Fatal(err)
@@ -246,6 +249,7 @@ func BenchmarkRenderBatch(b *testing.B) {
 
 func TestEngineParity(t *testing.T) {
 	// Both engines must produce identical output for the same input.
+	requireJavy(t)
 	inputs := []string{
 		`<test-card><h2 slot="header">Hi</h2><p>Body</p></test-card>`,
 		`<test-badge state="info">ok</test-badge>`,
@@ -371,6 +375,7 @@ func TestNewFromFilesQjsTLAReject(t *testing.T) {
 // the renderer stays usable afterwards.
 func TestRenderErrorParity(t *testing.T) {
 	cardInput := `<test-card><h2 slot="header">Hi</h2><p>Body</p></test-card>`
+	requireJavy(t)
 	inputs := []string{`<throw-el></throw-el>`, cardInput}
 	outs := map[Engine][]string{}
 	for _, tc := range []struct {
@@ -419,6 +424,7 @@ func TestRenderErrorParity(t *testing.T) {
 
 func TestJavyCloseIsIdempotentAndRejectsRenders(t *testing.T) {
 	r, err := NewWithEngine(context.Background(), testSource, 1, EngineJavy)
+	requireJavy(t)
 	if err != nil {
 		t.Fatalf("NewWithEngine: %v", err)
 	}

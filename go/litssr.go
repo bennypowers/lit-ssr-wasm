@@ -112,6 +112,8 @@ type javyRenderer struct {
 	work     chan request
 	wg       sync.WaitGroup // tracks runWorker goroutines
 	wasmWg   sync.WaitGroup // tracks WASM instance goroutines
+	mu       sync.RWMutex   // guards closed and the work channel
+	closed   bool
 }
 
 // Engine selects the JavaScript engine used for rendering.
@@ -351,12 +353,27 @@ func (w *worker) render(inputHTML string) (string, error) {
 // RenderHTML sends HTML to a worker and returns the rendered result.
 // Safe for concurrent use. Input HTML is not sanitized; callers must
 // ensure it is trusted to prevent XSS.
+// send delivers a request to the pool. The RWMutex makes Close safe
+// against concurrent senders: Close takes the write lock, so a send
+// in flight completes (or errors) before the channel closes.
+func (r *javyRenderer) send(ctx context.Context, req request) error {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.closed {
+		return qjs.ErrClosed
+	}
+	select {
+	case r.work <- req:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (r *javyRenderer) RenderHTML(ctx context.Context, inputHTML string) (string, error) {
 	resp := make(chan response, 1)
-	select {
-	case r.work <- request{html: inputHTML, resp: resp}:
-	case <-ctx.Done():
-		return "", ctx.Err()
+	if err := r.send(ctx, request{html: inputHTML, resp: resp}); err != nil {
+		return "", err
 	}
 	select {
 	case res := <-resp:
@@ -376,10 +393,8 @@ func (r *javyRenderer) RenderBatch(ctx context.Context, inputs []string) ([]stri
 	for i, html := range inputs {
 		resp := make(chan response, 1)
 		resps[i] = resp
-		select {
-		case r.work <- request{html: html, resp: resp}:
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		if err := r.send(ctx, request{html: html, resp: resp}); err != nil {
+			return nil, err
 		}
 	}
 
@@ -399,9 +414,19 @@ func (r *javyRenderer) RenderBatch(ctx context.Context, inputs []string) ([]stri
 	return results, firstErr
 }
 
-// Close shuts down all workers and releases resources.
+// Close shuts down all workers and releases resources. Safe to call
+// more than once; RenderHTML/RenderBatch after Close return
+// qjs.ErrClosed instead of panicking.
 func (r *javyRenderer) Close(ctx context.Context) error {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil
+	}
+	r.closed = true
 	close(r.work)
+	r.mu.Unlock()
+
 	r.wg.Wait() // wait for runWorker goroutines to drain
 	for _, w := range r.workers {
 		w.stdin.Close() // EOF causes WASM to exit its read loop

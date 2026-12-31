@@ -10,13 +10,13 @@
     "build:demo": "wireit",
     "start": "wireit",
     "test": "node --test src/**/*.test.ts",
-    "clean": "rm -rf dist _site"
+    "clean": "rm -rf dist _site",
+    "build:all": "wireit"
   },
   "wireit": {
     "build": {
       "dependencies": [
-        "build:wasm",
-        "build:demo"
+        "build:js"
       ]
     },
     "build:js": {
@@ -30,24 +30,26 @@
         "dist/lit-ssr-runtime-javy.js",
         "dist/lit-ssr-bytecode-entry.js",
         "dist/lit-ssr-demo-bundle.js",
-        "dist/lit-ssr-demo-javy.js"
+        "dist/lit-ssr-demo-javy.js",
+        "go/qjs/lit-ssr-qjs.js"
       ]
     },
     "build:wasm": {
-      "command": "javy build -J javy-stream-io=y -J text-encoding=y -J event-loop=y dist/lit-ssr-runtime-javy.js -o dist/lit-ssr-runtime.wasm && javy build -J javy-stream-io=y -J text-encoding=y -J event-loop=y dist/lit-ssr-demo-javy.js -o dist/lit-ssr-demo.wasm",
+      "command": "javy build -J javy-stream-io=y -J text-encoding=y -J event-loop=y dist/lit-ssr-runtime-javy.js -o dist/lit-ssr-runtime.wasm && javy build -J javy-stream-io=y -J text-encoding=y -J event-loop=y dist/lit-ssr-demo-javy.js -o dist/lit-ssr-demo.wasm && cp dist/lit-ssr-runtime.wasm go/lit-ssr-runtime.wasm",
       "dependencies": [
         "build:js"
       ],
       "files": [],
       "output": [
         "dist/lit-ssr-runtime.wasm",
-        "dist/lit-ssr-demo.wasm"
+        "dist/lit-ssr-demo.wasm",
+        "go/lit-ssr-runtime.wasm"
       ]
     },
     "start": {
       "command": "node scripts/dev-server.ts",
       "dependencies": [
-        "build"
+        "build:demo"
       ],
       "service": true
     },
@@ -65,6 +67,13 @@
       ],
       "output": [
         "_site/**"
+      ]
+    },
+    "build:all": {
+      "dependencies": [
+        "build:js",
+        "build:wasm",
+        "build:demo"
       ]
     }
   },

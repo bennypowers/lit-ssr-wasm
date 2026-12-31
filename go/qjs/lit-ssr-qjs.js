@@ -266,10 +266,178 @@ var LitSsrQjs = (() => {
   var _a;
   var _CustomEvent_detail;
   var _b;
+  var isCaptureEventListener = (options) => typeof options === "boolean" ? options : options?.capture ?? false;
   var NONE = 0;
   var CAPTURING_PHASE = 1;
   var AT_TARGET = 2;
   var BUBBLING_PHASE = 3;
+  var EventTarget = class {
+    constructor() {
+      this.__eventListeners = /* @__PURE__ */ new Map();
+      this.__captureEventListeners = /* @__PURE__ */ new Map();
+    }
+    addEventListener(type, callback, options) {
+      if (callback === void 0 || callback === null) {
+        return;
+      }
+      const eventListenersMap = isCaptureEventListener(options) ? this.__captureEventListeners : this.__eventListeners;
+      let eventListeners = eventListenersMap.get(type);
+      if (eventListeners === void 0) {
+        eventListeners = /* @__PURE__ */ new Map();
+        eventListenersMap.set(type, eventListeners);
+      } else if (eventListeners.has(callback)) {
+        return;
+      }
+      const normalizedOptions = typeof options === "object" && options ? options : {};
+      normalizedOptions.signal?.addEventListener("abort", () => this.removeEventListener(type, callback, options));
+      eventListeners.set(callback, normalizedOptions ?? {});
+    }
+    removeEventListener(type, callback, options) {
+      if (callback === void 0 || callback === null) {
+        return;
+      }
+      const eventListenersMap = isCaptureEventListener(options) ? this.__captureEventListeners : this.__eventListeners;
+      const eventListeners = eventListenersMap.get(type);
+      if (eventListeners !== void 0) {
+        eventListeners.delete(callback);
+        if (!eventListeners.size) {
+          eventListenersMap.delete(type);
+        }
+      }
+    }
+    dispatchEvent(event) {
+      const composedPath = [this];
+      let parent = this.__eventTargetParent;
+      if (event.composed) {
+        while (parent) {
+          composedPath.push(parent);
+          parent = parent.__eventTargetParent;
+        }
+      } else {
+        while (parent && parent !== this.__host) {
+          composedPath.push(parent);
+          parent = parent.__eventTargetParent;
+        }
+      }
+      let stopPropagation = false;
+      let stopImmediatePropagation = false;
+      let eventPhase = NONE;
+      let target = null;
+      let tmpTarget = null;
+      let currentTarget = null;
+      const originalStopPropagation = event.stopPropagation;
+      const originalStopImmediatePropagation = event.stopImmediatePropagation;
+      Object.defineProperties(event, {
+        target: {
+          get() {
+            return target ?? tmpTarget;
+          },
+          ...enumerableProperty
+        },
+        srcElement: {
+          get() {
+            return event.target;
+          },
+          ...enumerableProperty
+        },
+        currentTarget: {
+          get() {
+            return currentTarget;
+          },
+          ...enumerableProperty
+        },
+        eventPhase: {
+          get() {
+            return eventPhase;
+          },
+          ...enumerableProperty
+        },
+        composedPath: {
+          value: () => composedPath,
+          ...enumerableProperty
+        },
+        stopPropagation: {
+          value: () => {
+            stopPropagation = true;
+            originalStopPropagation.call(event);
+          },
+          ...enumerableProperty
+        },
+        stopImmediatePropagation: {
+          value: () => {
+            stopImmediatePropagation = true;
+            originalStopImmediatePropagation.call(event);
+          },
+          ...enumerableProperty
+        }
+      });
+      const invokeEventListener = (listener, options, eventListenerMap) => {
+        if (typeof listener === "function") {
+          listener(event);
+        } else if (typeof listener?.handleEvent === "function") {
+          listener.handleEvent(event);
+        }
+        if (options.once) {
+          eventListenerMap.delete(listener);
+        }
+      };
+      const finishDispatch = () => {
+        currentTarget = null;
+        eventPhase = NONE;
+        return !event.defaultPrevented;
+      };
+      const captureEventPath = composedPath.slice().reverse();
+      target = !this.__host || !event.composed ? this : null;
+      const retarget = (eventTargets) => {
+        tmpTarget = this;
+        while (tmpTarget.__host && eventTargets.includes(tmpTarget.__host)) {
+          tmpTarget = tmpTarget.__host;
+        }
+      };
+      for (const eventTarget of captureEventPath) {
+        if (!target && (!tmpTarget || tmpTarget === eventTarget.__host)) {
+          retarget(captureEventPath.slice(captureEventPath.indexOf(eventTarget)));
+        }
+        currentTarget = eventTarget;
+        eventPhase = eventTarget === event.target ? AT_TARGET : CAPTURING_PHASE;
+        const captureEventListeners = eventTarget.__captureEventListeners.get(event.type);
+        if (captureEventListeners) {
+          for (const [listener, options] of captureEventListeners) {
+            invokeEventListener(listener, options, captureEventListeners);
+            if (stopImmediatePropagation) {
+              return finishDispatch();
+            }
+          }
+        }
+        if (stopPropagation) {
+          return finishDispatch();
+        }
+      }
+      const bubbleEventPath = event.bubbles ? composedPath : [this];
+      tmpTarget = null;
+      for (const eventTarget of bubbleEventPath) {
+        if (!target && (!tmpTarget || eventTarget === tmpTarget.__host)) {
+          retarget(bubbleEventPath.slice(0, bubbleEventPath.indexOf(eventTarget) + 1));
+        }
+        currentTarget = eventTarget;
+        eventPhase = eventTarget === event.target ? AT_TARGET : BUBBLING_PHASE;
+        const captureEventListeners = eventTarget.__eventListeners.get(event.type);
+        if (captureEventListeners) {
+          for (const [listener, options] of captureEventListeners) {
+            invokeEventListener(listener, options, captureEventListeners);
+            if (stopImmediatePropagation) {
+              return finishDispatch();
+            }
+          }
+        }
+        if (stopPropagation) {
+          return finishDispatch();
+        }
+      }
+      return finishDispatch();
+    }
+  };
+  var EventTargetShimWithRealType = EventTarget;
   var enumerableProperty = { __proto__: null };
   enumerableProperty.enumerable = true;
   Object.freeze(enumerableProperty);
@@ -462,7 +630,6 @@ var LitSsrQjs = (() => {
       this.SUPPORTS_RULE = 12;
       this.COUNTER_STYLE_RULE = 11;
       this.FONT_FEATURE_VALUES_RULE = 14;
-      this.MARGIN_RULE = 9;
       this.__parentStyleSheet = null;
       this.cssText = "";
     }
@@ -475,7 +642,7 @@ var LitSsrQjs = (() => {
     get type() {
       return 0;
     }
-  }, _a2.STYLE_RULE = 1, _a2.CHARSET_RULE = 2, _a2.IMPORT_RULE = 3, _a2.MEDIA_RULE = 4, _a2.FONT_FACE_RULE = 5, _a2.PAGE_RULE = 6, _a2.NAMESPACE_RULE = 10, _a2.KEYFRAMES_RULE = 7, _a2.KEYFRAME_RULE = 8, _a2.SUPPORTS_RULE = 12, _a2.COUNTER_STYLE_RULE = 11, _a2.FONT_FEATURE_VALUES_RULE = 14, _a2.MARGIN_RULE = 9, _a2);
+  }, _a2.STYLE_RULE = 1, _a2.CHARSET_RULE = 2, _a2.IMPORT_RULE = 3, _a2.MEDIA_RULE = 4, _a2.FONT_FACE_RULE = 5, _a2.PAGE_RULE = 6, _a2.NAMESPACE_RULE = 10, _a2.KEYFRAMES_RULE = 7, _a2.KEYFRAME_RULE = 8, _a2.SUPPORTS_RULE = 12, _a2.COUNTER_STYLE_RULE = 11, _a2.FONT_FEATURE_VALUES_RULE = 14, _a2);
   var CSSRuleListShim = class CSSRuleList extends Array {
     item(index) {
       return this[index] ?? null;
@@ -523,181 +690,6 @@ var LitSsrQjs = (() => {
   // node_modules/@lit-labs/ssr-dom-shim/index.js
   globalThis.Event ??= EventShimWithRealType;
   globalThis.CustomEvent ??= CustomEventShimWithRealType;
-  var constructionToken = /* @__PURE__ */ Symbol();
-  var isCaptureEventListener = (options) => typeof options === "boolean" ? options : options?.capture ?? false;
-  var enumerableProperty2 = { __proto__: null };
-  enumerableProperty2.enumerable = true;
-  Object.freeze(enumerableProperty2);
-  var EventTarget = class {
-    constructor() {
-      this.__eventListeners = /* @__PURE__ */ new Map();
-      this.__captureEventListeners = /* @__PURE__ */ new Map();
-    }
-    addEventListener(type, callback, options) {
-      if (callback === void 0 || callback === null) {
-        return;
-      }
-      const eventListenersMap = isCaptureEventListener(options) ? this.__captureEventListeners : this.__eventListeners;
-      let eventListeners = eventListenersMap.get(type);
-      if (eventListeners === void 0) {
-        eventListeners = /* @__PURE__ */ new Map();
-        eventListenersMap.set(type, eventListeners);
-      } else if (eventListeners.has(callback)) {
-        return;
-      }
-      const normalizedOptions = typeof options === "object" && options ? options : {};
-      normalizedOptions.signal?.addEventListener("abort", () => this.removeEventListener(type, callback, options));
-      eventListeners.set(callback, normalizedOptions ?? {});
-    }
-    removeEventListener(type, callback, options) {
-      if (callback === void 0 || callback === null) {
-        return;
-      }
-      const eventListenersMap = isCaptureEventListener(options) ? this.__captureEventListeners : this.__eventListeners;
-      const eventListeners = eventListenersMap.get(type);
-      if (eventListeners !== void 0) {
-        eventListeners.delete(callback);
-        if (!eventListeners.size) {
-          eventListenersMap.delete(type);
-        }
-      }
-    }
-    dispatchEvent(event) {
-      let composedPath = this.__resolveFullEventPath();
-      if (!event.composed && this.__host) {
-        composedPath = composedPath.slice(0, composedPath.indexOf(this.__host));
-      }
-      let stopPropagation = false;
-      let stopImmediatePropagation = false;
-      let eventPhase = EventShimWithRealType.NONE;
-      let target = null;
-      let tmpTarget = null;
-      let currentTarget = null;
-      const originalStopPropagation = event.stopPropagation;
-      const originalStopImmediatePropagation = event.stopImmediatePropagation;
-      Object.defineProperties(event, {
-        target: {
-          get() {
-            return target ?? tmpTarget;
-          },
-          ...enumerableProperty2
-        },
-        srcElement: {
-          get() {
-            return event.target;
-          },
-          ...enumerableProperty2
-        },
-        currentTarget: {
-          get() {
-            return currentTarget;
-          },
-          ...enumerableProperty2
-        },
-        eventPhase: {
-          get() {
-            return eventPhase;
-          },
-          ...enumerableProperty2
-        },
-        composedPath: {
-          value: () => composedPath,
-          ...enumerableProperty2
-        },
-        stopPropagation: {
-          value: () => {
-            stopPropagation = true;
-            originalStopPropagation.call(event);
-          },
-          ...enumerableProperty2
-        },
-        stopImmediatePropagation: {
-          value: () => {
-            stopImmediatePropagation = true;
-            originalStopImmediatePropagation.call(event);
-          },
-          ...enumerableProperty2
-        }
-      });
-      const invokeEventListener = (listener, options, eventListenerMap) => {
-        if (typeof listener === "function") {
-          listener(event);
-        } else if (typeof listener?.handleEvent === "function") {
-          listener.handleEvent(event);
-        }
-        if (options.once) {
-          eventListenerMap.delete(listener);
-        }
-      };
-      const finishDispatch = () => {
-        currentTarget = null;
-        eventPhase = EventShimWithRealType.NONE;
-        return !event.defaultPrevented;
-      };
-      const captureEventPath = composedPath.slice().reverse();
-      target = !this.__host || !event.composed ? this : null;
-      const retarget = (eventTargets) => {
-        tmpTarget = this;
-        while (tmpTarget.__host && eventTargets.includes(tmpTarget.__host)) {
-          tmpTarget = tmpTarget.__host;
-        }
-      };
-      for (const eventTarget of captureEventPath) {
-        if (!target && (!tmpTarget || tmpTarget === eventTarget.__host)) {
-          retarget(captureEventPath.slice(captureEventPath.indexOf(eventTarget)));
-        }
-        currentTarget = eventTarget;
-        eventPhase = eventTarget === event.target ? EventShimWithRealType.AT_TARGET : EventShimWithRealType.CAPTURING_PHASE;
-        const captureEventListeners = eventTarget.__captureEventListeners.get(event.type);
-        if (captureEventListeners) {
-          for (const [listener, options] of captureEventListeners) {
-            invokeEventListener(listener, options, captureEventListeners);
-            if (stopImmediatePropagation) {
-              return finishDispatch();
-            }
-          }
-        }
-        if (stopPropagation) {
-          return finishDispatch();
-        }
-      }
-      const bubbleEventPath = event.bubbles ? composedPath : [this];
-      tmpTarget = null;
-      for (const eventTarget of bubbleEventPath) {
-        if (!target && (!tmpTarget || eventTarget === tmpTarget.__host)) {
-          retarget(bubbleEventPath.slice(0, bubbleEventPath.indexOf(eventTarget) + 1));
-        }
-        currentTarget = eventTarget;
-        eventPhase = eventTarget === event.target ? EventShimWithRealType.AT_TARGET : EventShimWithRealType.BUBBLING_PHASE;
-        const eventListeners = eventTarget.__eventListeners.get(event.type);
-        if (eventListeners) {
-          for (const [listener, options] of eventListeners) {
-            invokeEventListener(listener, options, eventListeners);
-            if (stopImmediatePropagation) {
-              return finishDispatch();
-            }
-          }
-        }
-        if (stopPropagation) {
-          return finishDispatch();
-        }
-      }
-      return finishDispatch();
-    }
-    __resolveFullEventPath() {
-      if (this.__eventPathCache) {
-        return this.__eventPathCache;
-      } else if (!this.__eventTargetParent) {
-        return this.__eventPathCache = [this, documentShim, windowShim];
-      } else {
-        return this.__eventPathCache = [
-          this,
-          ...this.__eventTargetParent.__resolveFullEventPath()
-        ];
-      }
-    }
-  };
-  var EventTargetShimWithRealType = EventTarget;
   var attributes = /* @__PURE__ */ new WeakMap();
   var attributesForElement = (element) => {
     let attrs = attributes.get(element);
@@ -706,53 +698,7 @@ var LitSsrQjs = (() => {
     }
     return attrs;
   };
-  var NodeShim = class Node extends EventTarget {
-    getRootNode(options) {
-      if (options?.composed) {
-        return document2;
-      }
-      const host = this.__host;
-      return host?.__shadowRoot ?? document2;
-    }
-  };
-  var DocumentShim = class Document2 extends NodeShim {
-    get adoptedStyleSheets() {
-      return [];
-    }
-    createTreeWalker() {
-      return {};
-    }
-    createTextNode() {
-      return {};
-    }
-    createElement() {
-      return {};
-    }
-  };
-  var documentShim = new DocumentShim();
-  var document2 = documentShim;
-  var WindowShim = class Window extends NodeShim {
-    constructor(token) {
-      super();
-      if (token !== constructionToken) {
-        throw new TypeError("Illegal constructor");
-      }
-      Object.assign(this, globalThis, {
-        CustomElementRegistry,
-        customElements: customElements2,
-        document: document2,
-        Document: DocumentShim,
-        Element: ElementShim,
-        EventTarget,
-        HTMLElement: HTMLElementShim,
-        Node: NodeShim,
-        ShadowRoot: ShadowRootShim,
-        window: this,
-        Window: WindowShim
-      });
-    }
-  };
-  var ElementShim = class Element extends NodeShim {
+  var ElementShim = class Element extends EventTargetShimWithRealType {
     constructor() {
       super(...arguments);
       this.__shadowRootMode = null;
@@ -803,11 +749,12 @@ var LitSsrQjs = (() => {
       return attributesForElement(this).has(name);
     }
     attachShadow(init) {
+      const shadowRoot = { host: this };
       this.__shadowRootMode = init.mode;
-      const shadowRoot = new ShadowRootShim(constructionToken, init);
-      shadowRoot.__eventTargetParent = this;
-      shadowRoot.__host = this;
-      return this.__shadowRoot = shadowRoot;
+      if (init && init.mode === "open") {
+        this.__shadowRoot = shadowRoot;
+      }
+      return shadowRoot;
     }
     attachInternals() {
       if (this.__internals !== null) {
@@ -826,24 +773,6 @@ var LitSsrQjs = (() => {
   var HTMLElementShim = class HTMLElement2 extends ElementShim {
   };
   var HTMLElementShimWithRealType = HTMLElementShim;
-  var HTMLSlotElementShim = class HTMLSlotElement extends HTMLElementShim {
-    get localName() {
-      return "slot";
-    }
-  };
-  var HTMLSlotElementShimWithRealType = HTMLSlotElementShim;
-  var ShadowRootShim = class ShadowRoot2 extends NodeShim {
-    get host() {
-      return this.__host;
-    }
-    constructor(constructionToken2, init) {
-      super();
-      if (constructionToken2 !== constructionToken2) {
-        throw new TypeError("Illegal constructor");
-      }
-      this.mode = init.mode;
-    }
-  };
   globalThis.litServerRoot ??= Object.defineProperty(new HTMLElementShimWithRealType(), "localName", {
     // Patch localName (and tagName) to return a unique name.
     get() {
@@ -902,9 +831,6 @@ Make sure to test your application with a production build as repeat registratio
     getName(ctor) {
       return this.__reverseDefinitions.get(ctor) ?? null;
     }
-    initialize(_root) {
-      throw new Error(`customElements.initialize is not currently supported in SSR. Please file a bug if you need it.`);
-    }
     upgrade(_element) {
       throw new Error(`customElements.upgrade is not currently supported in SSR. Please file a bug if you need it.`);
     }
@@ -923,7 +849,6 @@ Make sure to test your application with a production build as repeat registratio
   };
   var CustomElementRegistryShimWithRealType = CustomElementRegistry;
   var customElements2 = new CustomElementRegistryShimWithRealType();
-  var windowShim = new WindowShim(constructionToken);
 
   // src/ssr-css-fix.ts
   if (!Object.getOwnPropertyDescriptor(CSSStyleSheetShimWithRealType.prototype, "cssText")) {
@@ -1052,7 +977,7 @@ Make sure to test your application with a production build as repeat registratio
       }
     },
     // Minimal Document shim for Lit's import-time initialization.
-    Document: class Document3 {
+    Document: class Document2 {
       get adoptedStyleSheets() {
         return [];
       }
@@ -1072,7 +997,7 @@ Make sure to test your application with a production build as repeat registratio
         return { tagName: tag.toUpperCase() };
       }
     },
-    ShadowRoot: class ShadowRoot3 {
+    ShadowRoot: class ShadowRoot2 {
     },
     MutationObserver: class MutationObserver {
       observe() {
@@ -5779,7 +5704,7 @@ Make sure to test your application with a production build as repeat registratio
     get currentTmplContentOrNode() {
       return this._isInTemplate() ? this.treeAdapter.getTemplateContent(this.current) : this.current;
     }
-    constructor(document3, treeAdapter, handler) {
+    constructor(document2, treeAdapter, handler) {
       this.treeAdapter = treeAdapter;
       this.handler = handler;
       this.items = [];
@@ -5787,7 +5712,7 @@ Make sure to test your application with a production build as repeat registratio
       this.stackTop = -1;
       this.tmplCount = 0;
       this.currentTagId = TAG_ID.UNKNOWN;
-      this.current = document3;
+      this.current = document2;
     }
     //Index of element
     _indexOf(element) {
@@ -6221,8 +6146,8 @@ Make sure to test your application with a production build as repeat registratio
     getTemplateContent(templateElement) {
       return templateElement.content;
     },
-    setDocumentType(document3, name, publicId, systemId) {
-      const doctypeNode = document3.childNodes.find((node) => node.nodeName === "#documentType");
+    setDocumentType(document2, name, publicId, systemId) {
+      const doctypeNode = document2.childNodes.find((node) => node.nodeName === "#documentType");
       if (doctypeNode) {
         doctypeNode.name = name;
         doctypeNode.publicId = publicId;
@@ -6235,14 +6160,14 @@ Make sure to test your application with a production build as repeat registratio
           systemId,
           parentNode: null
         };
-        defaultTreeAdapter.appendChild(document3, node);
+        defaultTreeAdapter.appendChild(document2, node);
       }
     },
-    setDocumentMode(document3, mode) {
-      document3.mode = mode;
+    setDocumentMode(document2, mode) {
+      document2.mode = mode;
     },
-    getDocumentMode(document3) {
-      return document3.mode;
+    getDocumentMode(document2) {
+      return document2.mode;
     },
     detachNode(node) {
       if (node.parentNode) {
@@ -6712,7 +6637,7 @@ Make sure to test your application with a production build as repeat registratio
     onParseError: null
   };
   var Parser = class {
-    constructor(options, document3, fragmentContext = null, scriptHandler = null) {
+    constructor(options, document2, fragmentContext = null, scriptHandler = null) {
       this.fragmentContext = fragmentContext;
       this.scriptHandler = scriptHandler;
       this.currentToken = null;
@@ -6737,7 +6662,7 @@ Make sure to test your application with a production build as repeat registratio
       if (this.onParseError) {
         this.options.sourceCodeLocationInfo = true;
       }
-      this.document = document3 !== null && document3 !== void 0 ? document3 : this.treeAdapter.createDocument();
+      this.document = document2 !== null && document2 !== void 0 ? document2 : this.treeAdapter.createDocument();
       this.tokenizer = new Tokenizer(this.options, this);
       this.activeFormattingElements = new FormattingElementList(this.treeAdapter);
       this.fragmentContextID = fragmentContext ? getTagID(this.treeAdapter.getTagName(fragmentContext)) : TAG_ID.UNKNOWN;
@@ -10135,6 +10060,12 @@ Make sure to test your application with a production build as repeat registratio
     }
   };
   var templateCache = /* @__PURE__ */ new WeakMap();
+  var elementSlotMap = /* @__PURE__ */ new WeakMap();
+  var HTMLSlotElement = class extends HTMLElementShimWithRealType {
+    get localName() {
+      return "slot";
+    }
+  };
   var REGEXP_TEMPLATE_HAS_TOP_LEVEL_PAGE_TAG = /^(\s|<!--[^(-->)]*-->)*(<(!doctype|html|head|body))/i;
   var getTemplateOpcodes = (result) => {
     const template = templateCache.get(result.strings);
@@ -10485,7 +10416,10 @@ And the inner template was:
           renderResult.push(() => {
             const instance = getElementRenderer(renderInfo, op.tagName, op.ctor, op.staticAttributes);
             if (instance.element) {
-              addElementToEventPath(instance.element, renderInfo);
+              const eventTarget = renderInfo.eventTargetStack.at(-1);
+              const slotName = renderInfo.slotStack.at(-1);
+              instance.element.__eventTargetParent = elementSlotMap.get(eventTarget)?.get(slotName) ?? eventTarget;
+              instance.element.__host = renderInfo.customElementHostStack.at(-1)?.element;
               renderInfo.eventTargetStack.push(instance.element);
             }
             for (const [name, value] of op.staticAttributes) {
@@ -10555,14 +10489,21 @@ And the inner template was:
             if (host === void 0) {
               throw new Error(`Internal error: ${op.type} outside of custom element context`);
             } else if (host.element) {
-              const slots = host.element.__slots ??= /* @__PURE__ */ new Map();
-              const element = new HTMLSlotElementShimWithRealType();
-              element.name = op.name ?? "";
-              addElementToEventPath(element, renderInfo);
-              if (!slots.has(op.name)) {
-                slots.set(op.name, element);
+              let slots = elementSlotMap.get(host.element);
+              if (slots === void 0) {
+                slots = /* @__PURE__ */ new Map();
+                elementSlotMap.set(host.element, slots);
               }
-              renderInfo.eventTargetStack.push(element);
+              if (!slots.has(op.name)) {
+                const element = new HTMLSlotElement();
+                element.name = op.name ?? "";
+                const eventTarget = renderInfo.eventTargetStack.at(-1);
+                const slotName = renderInfo.slotStack.at(-1);
+                element.__eventTargetParent = elementSlotMap.get(eventTarget)?.get(slotName) ?? eventTarget;
+                element.__host = renderInfo.customElementHostStack.at(-1)?.element;
+                slots.set(op.name, element);
+                renderInfo.eventTargetStack.push(element);
+              }
             }
           });
           break;
@@ -10682,32 +10623,18 @@ And the inner template was:
     const willExecute = !safeTypeSeen;
     return willExecute;
   }
-  function addElementToEventPath(element, renderInfo) {
-    const eventTarget = renderInfo.eventTargetStack.at(-1);
-    const slotName = renderInfo.slotStack.at(-1);
-    element.__host = renderInfo.customElementHostStack.at(-1)?.element;
-    const assignedSlot = eventTarget?.__slots?.get(slotName);
-    if (assignedSlot) {
-      element.__eventTargetParent = assignedSlot;
-    } else if (element.__host === eventTarget) {
-      element.__eventTargetParent = element.getRootNode() ?? eventTarget;
-    } else {
-      element.__eventTargetParent = eventTarget;
-    }
-  }
 
   // node_modules/@lit-labs/ssr/lib/lit-element-renderer.js
   var { attributeToProperty, changedProperties } = e5;
   i4.prototype["createRenderRoot"] = function() {
     return this.shadowRoot ?? this.attachShadow(this.constructor.shadowRootOptions);
   };
-  var LitElementRenderer = class _LitElementRenderer extends ElementRenderer {
+  var LitElementRenderer = class extends ElementRenderer {
     static matchesClass(ctor) {
       return ctor["_$litElement$"];
     }
     constructor(tagName) {
       super(tagName);
-      this._disabled = false;
       this.element = new (customElements.get(this.tagName))();
       const internals = this.element.__internals;
       if (internals) {
@@ -10725,28 +10652,13 @@ And the inner template was:
     }
     connectedCallback() {
       if (globalThis.litSsrCallConnectedCallback) {
-        console.warn("litSsrCallConnectedCallback is deprecated. Please use LitElementRenderer.renderOptions instead.");
-      }
-      let renderOptions;
-      for (const optionsCallback of _LitElementRenderer.renderOptions) {
-        const options = optionsCallback(this.element);
-        if (options) {
-          renderOptions = options;
-          break;
-        }
-      }
-      if (renderOptions?.disableSsr) {
-        this._disabled = true;
-        return;
-      }
-      if (globalThis.litSsrCallConnectedCallback || renderOptions?.connectedCallback) {
         this.element["enableUpdating"] = function() {
         };
         try {
           this.element.connectedCallback();
         } catch (e8) {
           const className = this.element.constructor.name;
-          console.warn(`Calling ${className}.connectedCallback() resulted in a thrown error. Consider configuring \`LitElementRenderer.renderOptions\` to prevent calling connectedCallback for unsupported elements or add isServer checks to your code to prevent calling browser API during SSR.`);
+          console.warn(`Calling ${className}.connectedCallback() resulted in a thrown error. Consider removing \`litSsrCallConnectedCallback\` to prevent calling connectedCallback or add isServer checks to your code to prevent calling browser API during SSR.`);
           throw e8;
         }
       }
@@ -10758,9 +10670,6 @@ And the inner template was:
       attributeToProperty(this.element, name, value);
     }
     renderShadow(renderInfo) {
-      if (this._disabled) {
-        return void 0;
-      }
       const result = [];
       const styles = this.element.constructor.elementStyles;
       if (styles !== void 0 && styles.length > 0) {
@@ -10782,7 +10691,6 @@ And the inner template was:
       }
     }
   };
-  LitElementRenderer.renderOptions = [];
 
   // node_modules/@lit-labs/ssr/lib/render.js
   function render(value, renderInfo) {
@@ -10909,7 +10817,6 @@ And the inner template was:
    *)
 
 @lit-labs/ssr-dom-shim/lib/css.js:
-@lit-labs/ssr-dom-shim/lib/observers.js:
   (**
    * @license
    * Copyright 2024 Google LLC

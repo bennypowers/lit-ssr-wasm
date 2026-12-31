@@ -97,8 +97,8 @@ jobs:
             echo '## Benchmark comparison (candidate vs baseline)'
             echo
             echo '```'
-            benchstat /tmp/baseline.txt /tmp/candidate.txt 2>&1 || true
+            benchstat /tmp/baseline.txt /tmp/candidate.txt 2>&1 | tee /dev/stderr || true
             echo
-            benchstat /tmp/baseline-qjs.txt /tmp/candidate-qjs.txt 2>&1 || true
+            benchstat /tmp/baseline-qjs.txt /tmp/candidate-qjs.txt 2>&1 | tee /dev/stderr || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

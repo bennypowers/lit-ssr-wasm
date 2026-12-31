@@ -4,6 +4,8 @@
  * builtins, unlike Javy's -J text-encoding=y).
  */
 
+export {};
+
 // UTF-8 encode without TextEncoder. Lone surrogates are replaced
 // with U+FFFD (WHATWG replacement mode) so the output is always
 // well-formed UTF-8.
@@ -31,54 +33,68 @@ function utf8Encode(str: string): Uint8Array {
   return new Uint8Array(out);
 }
 
-// UTF-8 decode without TextDecoder. Malformed input (truncated,
-// overlong, out-of-range, or surrogate code points) is replaced with
-// U+FFFD (WHATWG replacement mode) instead of producing garbage or
-// throwing, matching TextDecoder's default behavior.
+// UTF-8 decode without TextDecoder. Follows the WHATWG encoding
+// standard's UTF-8 decoder: each invalid byte of a maximal subpart
+// produces one U+FFFD, and the byte that failed validation is
+// reprocessed as the start of a new sequence. A leading BOM is
+// removed (default TextDecoder behavior).
 function utf8Decode(bytes: Uint8Array): string {
   const replacement = '\uFFFD';
   let out = '';
   let i = 0;
-  const cont = (j: number): number | null =>
-    j < bytes.length && (bytes[j]! & 0xc0) === 0x80 ? bytes[j]! & 0x3f : null;
-
+  // Strip a leading UTF-8 BOM (default ignoreBOM=false behavior).
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    i = 3;
+  }
   while (i < bytes.length) {
     const b = bytes[i]!;
-    let cp: number;
-    let bad = false;
     if (b < 0x80) {
-      cp = b;
+      out += String.fromCodePoint(b);
       i += 1;
-    } else if (b < 0xc2) {
-      bad = true; // continuation byte or overlong 2-byte lead
-      cp = 0;
-      i += 1;
-    } else if (b < 0xe0) {
-      const c1 = cont(i + 1);
-      if (c1 === null) bad = true;
-      cp = ((b & 0x1f) << 6) | (c1 ?? 0);
-      i += bad ? 1 : 2;
-    } else if (b < 0xf0) {
-      const c1 = cont(i + 1);
-      const c2 = c1 === null ? null : cont(i + 2);
-      if (c1 === null || c2 === null) bad = true;
-      cp = ((b & 0x0f) << 12) | ((c1 ?? 0) << 6) | (c2 ?? 0);
-      if (!bad && (cp < 0x800 || (cp >= 0xd800 && cp <= 0xdfff))) bad = true; // overlong or surrogate
-      i += c1 === null ? 1 : c2 === null ? 2 : 3;
-    } else if (b < 0xf5) {
-      const c1 = cont(i + 1);
-      const c2 = c1 === null ? null : cont(i + 2);
-      const c3 = c2 === null ? null : cont(i + 3);
-      if (c1 === null || c2 === null || c3 === null) bad = true;
-      cp = ((b & 0x07) << 18) | ((c1 ?? 0) << 12) | ((c2 ?? 0) << 6) | (c3 ?? 0);
-      if (!bad && (cp < 0x10000 || cp > 0x10ffff)) bad = true; // overlong or out of range
-      i += c1 === null ? 1 : c2 === null ? 2 : c3 === null ? 3 : 4;
-    } else {
-      bad = true;
-      cp = 0;
-      i += 1;
+      continue;
     }
-    out += bad ? replacement : String.fromCodePoint(cp);
+    if (b < 0xc2 || b > 0xf4) {
+      // Continuation byte as lead, or invalid lead (overlong / out of range).
+      out += replacement;
+      i += 1;
+      continue;
+    }
+    // Determine sequence length and the valid range of the second byte.
+    let len = 0;
+    let lower = 0x80;
+    let upper = 0xbf;
+    if (b < 0xe0) {
+      len = 2;
+    } else if (b < 0xf0) {
+      len = 3;
+      if (b === 0xe0) lower = 0xa0; // no overlong
+      if (b === 0xed) upper = 0x9f; // no surrogates
+    } else {
+      len = 4;
+      if (b === 0xf0) lower = 0x90; // no overlong
+      if (b === 0xf4) upper = 0x8f; // max U+10FFFF
+    }
+    // Consume valid continuation bytes; stop at the first invalid one
+    // or at end of input. j ends at the count of bytes belonging to
+    // this sequence's maximal subpart (lead byte + valid continuations).
+    let j = 1;
+    while (j < len && i + j < bytes.length) {
+      const c = bytes[i + j]!;
+      if (j === 1 && (c < lower || c > upper)) break;
+      if (j > 1 && (c & 0xc0) !== 0x80) break;
+      j++;
+    }
+    if (j < len) {
+      // Invalid or truncated: one U+FFFD per maximal subpart; the byte
+      // that failed validation is reprocessed as a new lead.
+      out += replacement;
+      i += j;
+      continue;
+    }
+    let cp = b & (len === 2 ? 0x1f : len === 3 ? 0x0f : 0x07);
+    for (let j = 1; j < len; j++) cp = (cp << 6) | (bytes[i + j]! & 0x3f);
+    out += String.fromCodePoint(cp);
+    i += len;
   }
   return out;
 }

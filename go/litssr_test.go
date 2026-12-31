@@ -183,10 +183,14 @@ func TestCloseRace(t *testing.T) {
 	}
 }
 
+// The benchmarks in this file track the historical Javy-engine series
+// (they predate the qjs engine and the default flip); they stay pinned
+// to EngineJavy so benchstat comparisons remain apples-to-apples.
+// qjs benchmarks live in go/qjs.
 func BenchmarkNew(b *testing.B) {
 	ctx := context.Background()
 	for range b.N {
-		r, err := New(ctx, testSource, 0)
+		r, err := NewWithEngine(ctx, testSource, 0, EngineJavy)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -197,7 +201,7 @@ func BenchmarkNew(b *testing.B) {
 }
 
 func BenchmarkRenderHTML(b *testing.B) {
-	r, err := New(context.Background(), testSource, 0)
+	r, err := NewWithEngine(context.Background(), testSource, 0, EngineJavy)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -216,7 +220,7 @@ func BenchmarkRenderHTML(b *testing.B) {
 }
 
 func BenchmarkRenderBatch(b *testing.B) {
-	r, err := New(context.Background(), testSource, 0)
+	r, err := NewWithEngine(context.Background(), testSource, 0, EngineJavy)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -363,7 +367,8 @@ func TestNewFromFilesQjsTLAReject(t *testing.T) {
 // placeholders (not a Go error), byte-identical across engines, and
 // the renderer stays usable afterwards.
 func TestRenderErrorParity(t *testing.T) {
-	inputs := []string{`<throw-el></throw-el>`, `<test-card>x</test-card>`}
+	cardInput := `<test-card><h2 slot="header">Hi</h2><p>Body</p></test-card>`
+	inputs := []string{`<throw-el></throw-el>`, cardInput}
 	outs := map[Engine][]string{}
 	for _, tc := range []struct {
 		engine Engine
@@ -398,7 +403,13 @@ func TestRenderErrorParity(t *testing.T) {
 	if outs[EngineJavy][0] != outs[EngineQjs][0] {
 		t.Errorf("throwing render output mismatch\njavy: %q\nqjs:  %q", outs[EngineJavy][0], outs[EngineQjs][0])
 	}
-	if !strings.Contains(outs[EngineQjs][1], "<test-card>") {
-		t.Errorf("expected successful render after throwing render, got: %s", outs[EngineQjs][1])
+	// Recovery renders must produce the fully rendered card (DSD),
+	// not a passthrough of the input.
+	want := golden(t, "card")
+	if outs[EngineJavy][1] != want {
+		t.Errorf("javy recovery render is not the card golden\ngot:\n%s\nwant:\n%s", outs[EngineJavy][1], want)
+	}
+	if outs[EngineQjs][1] != want {
+		t.Errorf("qjs recovery render is not the card golden\ngot:\n%s\nwant:\n%s", outs[EngineQjs][1], want)
 	}
 }

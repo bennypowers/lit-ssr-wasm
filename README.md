@@ -349,6 +349,7 @@ MIT
 [lit-issue]: https://github.com/lit/lit/issues/4611
 [javy]: https://github.com/bytecodealliance/javy
 [wazero]: https://wazero.io
+[qjs]: https://github.com/fastschema/qjs
 [esbuild]: https://esbuild.github.io
 [nodejs]: https://nodejs.org
 [golang]: https://go.dev

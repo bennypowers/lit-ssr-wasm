@@ -230,13 +230,25 @@ func TestRenderSubcommandQjsEngine(t *testing.T) {
 }
 
 func TestRenderBadEngine(t *testing.T) {
+	// A real HTML file, so the failure can only come from engine
+	// selection -- not a missing input file.
+	htmlPath := filepath.Join(t.TempDir(), "x.html")
+	if err := os.WriteFile(htmlPath, []byte("<test-card>x</test-card>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	cmd := exec.Command(binaryPath, "render",
 		"--skip-bundle", testdataPath("test-components.js"),
 		"--engine=v8",
-		filepath.Join(t.TempDir(), "x.html"))
+		htmlPath)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	err := cmd.Run()
 	if err == nil {
 		t.Fatal("expected error for unknown engine")
+	}
+	if !strings.Contains(stderr.String(), "unknown engine") {
+		t.Errorf("expected stderr to report unknown engine, got: %s", stderr.String())
 	}
 }
 

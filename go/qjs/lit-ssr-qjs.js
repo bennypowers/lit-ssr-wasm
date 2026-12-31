@@ -53,44 +53,51 @@ var LitSsrQjs = (() => {
     const replacement = "\uFFFD";
     let out = "";
     let i8 = 0;
-    const cont = (j2) => j2 < bytes.length && (bytes[j2] & 192) === 128 ? bytes[j2] & 63 : null;
+    if (bytes.length >= 3 && bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191) {
+      i8 = 3;
+    }
     while (i8 < bytes.length) {
       const b3 = bytes[i8];
-      let cp;
-      let bad = false;
       if (b3 < 128) {
-        cp = b3;
+        out += String.fromCodePoint(b3);
         i8 += 1;
-      } else if (b3 < 194) {
-        bad = true;
-        cp = 0;
-        i8 += 1;
-      } else if (b3 < 224) {
-        const c1 = cont(i8 + 1);
-        if (c1 === null) bad = true;
-        cp = (b3 & 31) << 6 | (c1 ?? 0);
-        i8 += bad ? 1 : 2;
-      } else if (b3 < 240) {
-        const c1 = cont(i8 + 1);
-        const c22 = c1 === null ? null : cont(i8 + 2);
-        if (c1 === null || c22 === null) bad = true;
-        cp = (b3 & 15) << 12 | (c1 ?? 0) << 6 | (c22 ?? 0);
-        if (!bad && (cp < 2048 || cp >= 55296 && cp <= 57343)) bad = true;
-        i8 += c1 === null ? 1 : c22 === null ? 2 : 3;
-      } else if (b3 < 245) {
-        const c1 = cont(i8 + 1);
-        const c22 = c1 === null ? null : cont(i8 + 2);
-        const c32 = c22 === null ? null : cont(i8 + 3);
-        if (c1 === null || c22 === null || c32 === null) bad = true;
-        cp = (b3 & 7) << 18 | (c1 ?? 0) << 12 | (c22 ?? 0) << 6 | (c32 ?? 0);
-        if (!bad && (cp < 65536 || cp > 1114111)) bad = true;
-        i8 += c1 === null ? 1 : c22 === null ? 2 : c32 === null ? 3 : 4;
-      } else {
-        bad = true;
-        cp = 0;
-        i8 += 1;
+        continue;
       }
-      out += bad ? replacement : String.fromCodePoint(cp);
+      if (b3 < 194 || b3 > 244) {
+        out += replacement;
+        i8 += 1;
+        continue;
+      }
+      let len = 0;
+      let lower = 128;
+      let upper = 191;
+      if (b3 < 224) {
+        len = 2;
+      } else if (b3 < 240) {
+        len = 3;
+        if (b3 === 224) lower = 160;
+        if (b3 === 237) upper = 159;
+      } else {
+        len = 4;
+        if (b3 === 240) lower = 144;
+        if (b3 === 244) upper = 143;
+      }
+      let j2 = 1;
+      while (j2 < len && i8 + j2 < bytes.length) {
+        const c5 = bytes[i8 + j2];
+        if (j2 === 1 && (c5 < lower || c5 > upper)) break;
+        if (j2 > 1 && (c5 & 192) !== 128) break;
+        j2++;
+      }
+      if (j2 < len) {
+        out += replacement;
+        i8 += j2;
+        continue;
+      }
+      let cp = b3 & (len === 2 ? 31 : len === 3 ? 15 : 7);
+      for (let j3 = 1; j3 < len; j3++) cp = cp << 6 | bytes[i8 + j3] & 63;
+      out += String.fromCodePoint(cp);
+      i8 += len;
     }
     return out;
   }

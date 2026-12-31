@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -119,7 +120,15 @@ func newWorker(componentSource string, timeout time.Duration) (*worker, error) {
 	// teardown. CloseOnContextDone adds a per-call context check --
 	// one extra check per Eval/Invoke, not per JS operation.
 	runtimeCtx, cancel := context.WithCancel(context.Background())
-	rt, err := fqjs.New(fqjs.Option{Context: runtimeCtx, CloseOnContextDone: true})
+	// Route runtime console output (console.log from components) to
+	// stderr: the CLI's stdout carries the NUL-delimited render
+	// protocol and must not be interleaved with arbitrary text.
+	rt, err := fqjs.New(fqjs.Option{
+		Context:            runtimeCtx,
+		CloseOnContextDone: true,
+		Stdout:             os.Stderr,
+		Stderr:             os.Stderr,
+	})
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("litssr: create runtime: %w", err)
@@ -174,6 +183,20 @@ func newWorker(componentSource string, timeout time.Duration) (*worker, error) {
 		default:
 		}
 		return nil, fmt.Errorf("litssr: eval components: %w", err)
+	}
+
+	// The watchdog may have fired between a successful eval and
+	// timer.Stop(); a canceled runtime would look healthy but fail
+	// every render. Stop the timer, then treat a fired watchdog as a
+	// failed init (the callback's channel send is buffered, so a
+	// mid-flight callback is still observed here).
+	timer.Stop()
+	select {
+	case <-timedOut:
+		cancel()
+		rt.Close()
+		return nil, fmt.Errorf("litssr: init timed out after %s (component top-level await never settled)", timeout)
+	default:
 	}
 
 	return &worker{rt: rt, api: api, cancel: cancel}, nil

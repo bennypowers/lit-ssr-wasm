@@ -50,6 +50,6 @@ func WrapAsyncExpression(src string) string {
 // script, in either the statement form ("...})();") or the expression
 // form ("...})()").
 func IsAsyncIIFE(src string) bool {
-	s := trailingSemiRe.ReplaceAllString(src, "")
+	s := strings.TrimSpace(trailingSemiRe.ReplaceAllString(src, ""))
 	return strings.HasPrefix(s, "(async function(){") && strings.HasSuffix(s, "})()")
 }

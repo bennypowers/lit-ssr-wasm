@@ -66,6 +66,39 @@ func TestStdinMode(t *testing.T) {
 	}
 }
 
+func TestStdinModeQjsEngine(t *testing.T) {
+	// stdin mode (the PHP/Drupal path) with --engine=qjs must produce
+	// the same golden output as the default engine.
+	input := "<test-card><h2 slot=\"header\">Hi</h2><p>Body</p></test-card>\x00"
+
+	cmd := exec.Command(binaryPath, "--skip-bundle", testdataPath("test-components.js"), "--engine=qjs")
+	cmd.Stdin = strings.NewReader(input)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("lit-ssr --engine=qjs exited with error: %v\nstderr: %s", err, stderr.String())
+	}
+
+	out := strings.TrimSuffix(stdout.String(), "\x00")
+	want, err := os.ReadFile(testdataPath("card.golden"))
+	if err != nil {
+		t.Fatalf("read golden: %v", err)
+	}
+	if out != string(want) {
+		t.Errorf("mismatch\ngot:\n%s\nwant:\n%s", out, string(want))
+	}
+}
+
+func TestStdinModeBadEngine(t *testing.T) {
+	cmd := exec.Command(binaryPath, "--skip-bundle", testdataPath("test-components.js"), "--engine=v8")
+	cmd.Stdin = strings.NewReader("<x></x>\x00")
+	if err := cmd.Run(); err == nil {
+		t.Fatal("expected non-zero exit for unknown engine in stdin mode")
+	}
+}
+
 func TestStdinMultiple(t *testing.T) {
 	input := "<test-badge state=\"success\">up</test-badge>\x00<test-sheet>styled</test-sheet>\x00"
 

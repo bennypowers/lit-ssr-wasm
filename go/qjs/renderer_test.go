@@ -2,6 +2,7 @@ package qjs
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -247,5 +248,41 @@ func TestUnicodeContent(t *testing.T) {
 	}
 	if !strings.Contains(got, "héllo wörld ✓ 日本語") {
 		t.Errorf("expected unicode content, got: %s", got)
+	}
+}
+
+func TestCloseIsIdempotentAndRejectsRenders(t *testing.T) {
+	r := newRenderer(t, testSource(t), 1)
+
+	if err := r.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	// Double close must not panic.
+	if err := r.Close(context.Background()); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+	// Render after close returns ErrClosed, not a panic.
+	if _, err := r.RenderHTML(context.Background(), `<test-card>x</test-card>`); err == nil {
+		t.Fatal("expected error rendering after Close")
+	} else if !errors.Is(err, ErrClosed) {
+		t.Errorf("expected ErrClosed, got: %v", err)
+	}
+}
+
+func TestComponentCannotMutateFrozenAPI(t *testing.T) {
+	// The API object itself is frozen: components cannot rewire
+	// renderHTML even though they share the global scope.
+	source := `try { LitSsrQjs.renderHTML = () => 'PWNED'; } catch (e) {}`
+	r := newRenderer(t, source, 1)
+
+	got, err := r.RenderHTML(context.Background(), `<unknown-el>hello</unknown-el>`)
+	if err != nil {
+		t.Fatalf("RenderHTML: %v", err)
+	}
+	if strings.Contains(got, "PWNED") {
+		t.Error("component rewired the frozen engine API")
+	}
+	if !strings.Contains(got, "hello") {
+		t.Errorf("expected passthrough content, got: %s", got)
 	}
 }

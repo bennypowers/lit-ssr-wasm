@@ -1,19 +1,26 @@
-// lit-ssr is a CLI for server-rendering Lit web components via WASM.
+// lit-ssr is a CLI for server-rendering Lit web components.
 //
 // Component definitions are loaded from JS/TS files at startup and
 // automatically bundled with esbuild. In the default (stdin) mode it reads
 // NUL-terminated HTML from stdin, renders each with Declarative Shadow DOM,
 // and writes NUL-terminated results to stdout.
 //
+// Two engines are available via --engine: javy (default; a Javy-compiled
+// QuickJS WASM module) and qjs (pure Go via fastschema/qjs). Both produce
+// identical output.
+//
 // The render subcommand processes HTML files in-place, useful for SSG
 // post-processing workflows.
 //
 // Usage:
 //
-//	lit-ssr src/my-card.ts src/my-alert.ts          # stdin/stdout NUL protocol
-//	lit-ssr --dir ./components/                     # stdin/stdout NUL protocol
-//	lit-ssr --skip-bundle dist/components.js        # stdin/stdout NUL protocol
+//	lit-ssr src/my-card.ts src/my-alert.ts           # stdin/stdout NUL protocol
+//	lit-ssr --dir ./components/                      # stdin/stdout NUL protocol
+//	lit-ssr --skip-bundle dist/components.js         # stdin/stdout NUL protocol
+//	lit-ssr --engine=qjs --dir ./components/         # pure-Go engine
 //	lit-ssr render --dir ./components/ out/**/*.html # render files in-place
+//
+// Flags must precede positional file arguments.
 package main
 
 import (
@@ -41,7 +48,7 @@ func stdinMain() int {
 	var engine string
 	flag.StringVar(&skipBundle, "skip-bundle", "", "path to a pre-bundled JS file (skips esbuild)")
 	flag.StringVar(&dir, "dir", "", "directory of component source files (*.ts, *.js)")
-	flag.StringVar(&engine, "engine", "javy", "render engine: javy (WASM) or qjs (pure Go)")
+	flag.StringVar(&engine, "engine", "javy", "render engine: javy (WASM, default) or qjs (pure Go)")
 	flag.Parse()
 
 	ctx := context.Background()
@@ -86,7 +93,7 @@ func renderMain(args []string) int {
 	var engine string
 	fs.StringVar(&skipBundle, "skip-bundle", "", "path to a pre-bundled JS file (skips esbuild)")
 	fs.StringVar(&dir, "dir", "", "directory of component source files (*.ts, *.js)")
-	fs.StringVar(&engine, "engine", "javy", "render engine: javy (WASM) or qjs (pure Go)")
+	fs.StringVar(&engine, "engine", "javy", "render engine: javy (WASM, default) or qjs (pure Go)")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0

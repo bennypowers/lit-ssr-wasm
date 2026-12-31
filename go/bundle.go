@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/evanw/esbuild/pkg/api"
+
+	"bennypowers.dev/lit-ssr-wasm/go/internal/jswrap"
 )
 
 // bundleSource bundles JavaScript/TypeScript source into a self-contained
@@ -88,18 +89,12 @@ func findNodeModules(dir string) []string {
 	return paths
 }
 
-// exportBlockRe matches a trailing export block produced by esbuild's ESM
-// format. The block is always at the end of the output and lists re-exported
-// bindings. It is safe to strip because element registration happens via
-// customElements.define() side effects, not via exports.
-var exportBlockRe = regexp.MustCompile(`(?m)^export\s*\{[^}]*\};\s*$`)
-
-// wrapESMForEval strips the trailing export block from esbuild's ESM output
-// and wraps the result in an async IIFE so that top-level await works in
-// QuickJS's eval() (which runs code as a script, not a module).
+// wrapESMForEval prepares esbuild's ESM output for eval in the Javy
+// runtime: strip the trailing export block and wrap in an async IIFE
+// so that top-level await works in QuickJS's eval() (which runs code
+// as a script, not a module). See internal/jswrap.
 func wrapESMForEval(esm string) string {
-	stripped := exportBlockRe.ReplaceAllString(esm, "")
-	return "(async function(){" + stripped + "})();\n"
+	return jswrap.WrapAsyncStatement(esm)
 }
 
 // ssrBuildOptions returns esbuild options configured for lit-ssr-wasm

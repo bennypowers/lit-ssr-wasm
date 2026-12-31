@@ -157,6 +157,12 @@ func New(ctx context.Context, componentSource string, workers int) (*Renderer, e
 // See New for the componentSource contract.
 func NewWithEngine(ctx context.Context, componentSource string, workers int, engine Engine) (*Renderer, error) {
 	switch engine {
+	case EngineJavy:
+		impl, err := createRenderer(ctx, componentSource, workers)
+		if err != nil {
+			return nil, err
+		}
+		return &Renderer{impl: impl}, nil
 	case EngineQjs:
 		impl, err := qjs.New(ctx, componentSource, workers)
 		if err != nil {
@@ -164,11 +170,7 @@ func NewWithEngine(ctx context.Context, componentSource string, workers int, eng
 		}
 		return &Renderer{impl: impl}, nil
 	default:
-		impl, err := createRenderer(ctx, componentSource, workers)
-		if err != nil {
-			return nil, err
-		}
-		return &Renderer{impl: impl}, nil
+		return nil, fmt.Errorf("unknown engine %d (want EngineJavy or EngineQjs)", engine)
 	}
 }
 
@@ -409,13 +411,15 @@ func (r *javyRenderer) Close(ctx context.Context) error {
 
 // EngineFromString maps a CLI-style engine name ("javy", "qjs") to an
 // Engine. Unknown names are an error.
+// The error carries no "litssr:" prefix so CLI wrappers (which add
+// their own program prefix) do not double-prefix it.
 func EngineFromString(name string) (Engine, error) {
 	switch strings.ToLower(name) {
-	case "javy", "":
+	case "javy":
 		return EngineJavy, nil
 	case "qjs":
 		return EngineQjs, nil
 	default:
-		return 0, fmt.Errorf("litssr: unknown engine %q (want %q or %q)", name, "javy", "qjs")
+		return 0, fmt.Errorf("unknown engine %q (want %q or %q)", name, "javy", "qjs")
 	}
 }

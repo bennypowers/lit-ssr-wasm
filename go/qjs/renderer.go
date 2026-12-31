@@ -4,39 +4,38 @@
 // Unlike the Javy runtime (NUL-delimited stdin/stdout protocol), the qjs
 // bundle exposes a global API (LitSsrQjs) that this package calls
 // directly with Go/JS string conversion.
-//
-
 package qjs
 
 import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 
 	fqjs "github.com/fastschema/qjs"
+
+	"bennypowers.dev/lit-ssr-wasm/go/internal/jswrap"
 )
 
 //go:embed lit-ssr-qjs.js
 var bundleSrc string
 
-// exportBlockRe matches a trailing export block produced by esbuild's
-// ESM format (same as the main module's wrapESMForEval).
-var exportBlockRe = regexp.MustCompile(`(?m)^export\s*\{[^}]*\};\s*$`)
+// ErrClosed is returned by RenderHTML and RenderBatch after Close has
+// been called.
+var ErrClosed = errors.New("litssr: renderer closed")
 
-// wrapSourceForEval strips the trailing export block and wraps the
-// result in an async IIFE expression so top-level await works in
-// QuickJS's eval() (which runs code as a script, not a module).
-// Returns a promise-producing expression that the host Awaits.
-func wrapSourceForEval(esm string) string {
-	stripped := exportBlockRe.ReplaceAllString(esm, "")
-	// The trailing newline terminates a possible line comment at the
-	// end of the source before the closing wrapper.
-	return "(async function(){" + stripped + "\n})()"
+// wrapSourceForEval prepares a component bundle for eval: strip the
+// trailing esbuild export block and wrap in an async IIFE expression
+// so top-level await works in QuickJS's eval() (which runs code as a
+// script, not a module). Idempotent: an already-wrapped source (e.g.
+// from bundleFiles) is passed through as the awaited expression.
+// See internal/jswrap.
+func wrapSourceForEval(src string) string {
+	return jswrap.WrapAsyncExpression(src)
 }
 
 // jsString encodes a Go string as a JavaScript string literal.
@@ -61,12 +60,13 @@ type response struct {
 	err  error
 }
 
-// worker wraps one qjs runtime. A runtime executes one script at a
-// time; the mutex serializes access.
+// worker wraps one qjs runtime. Each worker has exactly one consuming
+// goroutine (runWorker), so renders on a worker are naturally
+// serialized; fastschema/qjs additionally executes one script at a
+// time per runtime.
 type worker struct {
 	rt  *fqjs.Runtime
 	api *fqjs.Value // the LitSsrQjs global object
-	mu  sync.Mutex
 }
 
 // Renderer manages a pool of qjs runtimes for rendering Lit elements
@@ -74,7 +74,9 @@ type worker struct {
 type Renderer struct {
 	workers []*worker
 	work    chan request
-	wg      sync.WaitGroup
+	wg      sync.WaitGroup // tracks runWorker goroutines
+	mu      sync.RWMutex   // guards closed and the work channel
+	closed  bool
 }
 
 // New creates a renderer pool from pre-bundled JavaScript (same
@@ -91,7 +93,7 @@ func New(_ context.Context, componentSource string, workers int) (*Renderer, err
 		w, err := newWorker(componentSource)
 		if err != nil {
 			_ = r.Close(context.Background())
-			return nil, fmt.Errorf("litssr-qjs: start worker %d: %w", i, err)
+			return nil, fmt.Errorf("litssr: start worker %d: %w", i, err)
 		}
 		r.workers = append(r.workers, w)
 		r.wg.Add(1)
@@ -104,13 +106,13 @@ func New(_ context.Context, componentSource string, workers int) (*Renderer, err
 func newWorker(componentSource string) (*worker, error) {
 	rt, err := fqjs.New()
 	if err != nil {
-		return nil, fmt.Errorf("litssr-qjs: create runtime: %w", err)
+		return nil, fmt.Errorf("litssr: create runtime: %w", err)
 	}
 
 	// Load the engine bundle (shims + Lit SSR harness).
 	if _, err := rt.Eval("lit-ssr-qjs.js", fqjs.Code(bundleSrc)); err != nil {
 		rt.Close()
-		return nil, fmt.Errorf("litssr-qjs: eval engine bundle: %w", err)
+		return nil, fmt.Errorf("litssr: eval engine bundle: %w", err)
 	}
 
 	// Grab the API object once; renders call its methods directly
@@ -118,15 +120,17 @@ func newWorker(componentSource string) (*worker, error) {
 	api, err := rt.Eval("api.js", fqjs.Code("LitSsrQjs"))
 	if err != nil {
 		rt.Close()
-		return nil, fmt.Errorf("litssr-qjs: get API object: %w", err)
+		return nil, fmt.Errorf("litssr: get API object: %w", err)
 	}
 
 	// Lock the global down so eval'd component sources cannot clobber
-	// or rewire the engine API.
-	if _, err := rt.Eval("lock.js", fqjs.Code(
-		`Object.defineProperty(globalThis, 'LitSsrQjs', {writable: false, configurable: false})`)); err != nil {
+	// or rewire the engine API: the binding is non-writable and the
+	// object itself is frozen.
+	lockdown := `Object.defineProperty(globalThis, 'LitSsrQjs', {writable: false, configurable: false});
+		Object.freeze(LitSsrQjs);`
+	if _, err := rt.Eval("lock.js", fqjs.Code(lockdown)); err != nil {
 		rt.Close()
-		return nil, fmt.Errorf("litssr-qjs: lock API global: %w", err)
+		return nil, fmt.Errorf("litssr: lock API global: %w", err)
 	}
 
 	// Eval the component source (wrapped in an async IIFE for TLA).
@@ -136,7 +140,7 @@ func newWorker(componentSource string) (*worker, error) {
 	if _, err := rt.Eval("components.js",
 		fqjs.Code("LitSsrQjs.initSource("+jsString(wrapSourceForEval(componentSource))+")")); err != nil {
 		rt.Close()
-		return nil, fmt.Errorf("litssr-qjs: eval components: %w", err)
+		return nil, fmt.Errorf("litssr: eval components: %w", err)
 	}
 
 	return &worker{rt: rt, api: api}, nil
@@ -157,16 +161,30 @@ func (w *worker) render(inputHTML string) (string, error) {
 		return "", nil
 	}
 
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
 	// Direct method call: no code string to parse per render.
 	v, err := w.api.Invoke("renderHTML", inputHTML)
 	if err != nil {
-		return "", fmt.Errorf("litssr-qjs: render: %w", err)
+		return "", fmt.Errorf("litssr: render: %w", err)
 	}
 	defer v.Free()
 	return v.String(), nil
+}
+
+// send delivers a request to the pool. The RWMutex makes Close safe
+// against concurrent senders: Close takes the write lock, so a send
+// in flight completes (or errors) before the channel closes.
+func (r *Renderer) send(ctx context.Context, req request) error {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.closed {
+		return ErrClosed
+	}
+	select {
+	case r.work <- req:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // RenderHTML sends HTML to a worker and returns the rendered result.
@@ -174,10 +192,8 @@ func (w *worker) render(inputHTML string) (string, error) {
 // ensure it is trusted to prevent XSS.
 func (r *Renderer) RenderHTML(ctx context.Context, inputHTML string) (string, error) {
 	resp := make(chan response, 1)
-	select {
-	case r.work <- request{html: inputHTML, resp: resp}:
-	case <-ctx.Done():
-		return "", ctx.Err()
+	if err := r.send(ctx, request{html: inputHTML, resp: resp}); err != nil {
+		return "", err
 	}
 	select {
 	case res := <-resp:
@@ -197,10 +213,8 @@ func (r *Renderer) RenderBatch(ctx context.Context, inputs []string) ([]string, 
 	for i, html := range inputs {
 		resp := make(chan response, 1)
 		resps[i] = resp
-		select {
-		case r.work <- request{html: html, resp: resp}:
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		if err := r.send(ctx, request{html: html, resp: resp}); err != nil {
+			return nil, err
 		}
 	}
 
@@ -220,9 +234,19 @@ func (r *Renderer) RenderBatch(ctx context.Context, inputs []string) ([]string, 
 	return results, firstErr
 }
 
-// Close shuts down all workers and releases their runtimes.
+// Close shuts down all workers and releases their runtimes. Safe to
+// call more than once; RenderHTML/RenderBatch after Close return
+// ErrClosed instead of panicking.
 func (r *Renderer) Close(_ context.Context) error {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil
+	}
+	r.closed = true
 	close(r.work)
+	r.mu.Unlock()
+
 	r.wg.Wait()
 	for _, w := range r.workers {
 		w.rt.Close()

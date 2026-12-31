@@ -31,6 +31,7 @@ var LitSsrQjs = (() => {
     for (let i8 = 0; i8 < str.length; i8++) {
       let cp = str.codePointAt(i8);
       if (cp > 65535) i8++;
+      if (cp >= 55296 && cp <= 57343) cp = 65533;
       if (cp <= 127) {
         out.push(cp);
       } else if (cp <= 2047) {
@@ -49,25 +50,47 @@ var LitSsrQjs = (() => {
     return new Uint8Array(out);
   }
   function utf8Decode(bytes) {
+    const replacement = "\uFFFD";
     let out = "";
     let i8 = 0;
+    const cont = (j2) => j2 < bytes.length && (bytes[j2] & 192) === 128 ? bytes[j2] & 63 : null;
     while (i8 < bytes.length) {
       const b3 = bytes[i8];
       let cp;
+      let bad = false;
       if (b3 < 128) {
         cp = b3;
         i8 += 1;
+      } else if (b3 < 194) {
+        bad = true;
+        cp = 0;
+        i8 += 1;
       } else if (b3 < 224) {
-        cp = (b3 & 31) << 6 | bytes[i8 + 1] & 63;
-        i8 += 2;
+        const c1 = cont(i8 + 1);
+        if (c1 === null) bad = true;
+        cp = (b3 & 31) << 6 | (c1 ?? 0);
+        i8 += bad ? 1 : 2;
       } else if (b3 < 240) {
-        cp = (b3 & 15) << 12 | (bytes[i8 + 1] & 63) << 6 | bytes[i8 + 2] & 63;
-        i8 += 3;
+        const c1 = cont(i8 + 1);
+        const c22 = c1 === null ? null : cont(i8 + 2);
+        if (c1 === null || c22 === null) bad = true;
+        cp = (b3 & 15) << 12 | (c1 ?? 0) << 6 | (c22 ?? 0);
+        if (!bad && (cp < 2048 || cp >= 55296 && cp <= 57343)) bad = true;
+        i8 += c1 === null ? 1 : c22 === null ? 2 : 3;
+      } else if (b3 < 245) {
+        const c1 = cont(i8 + 1);
+        const c22 = c1 === null ? null : cont(i8 + 2);
+        const c32 = c22 === null ? null : cont(i8 + 3);
+        if (c1 === null || c22 === null || c32 === null) bad = true;
+        cp = (b3 & 7) << 18 | (c1 ?? 0) << 12 | (c22 ?? 0) << 6 | (c32 ?? 0);
+        if (!bad && (cp < 65536 || cp > 1114111)) bad = true;
+        i8 += c1 === null ? 1 : c22 === null ? 2 : c32 === null ? 3 : 4;
       } else {
-        cp = (b3 & 7) << 18 | (bytes[i8 + 1] & 63) << 12 | (bytes[i8 + 2] & 63) << 6 | bytes[i8 + 3] & 63;
-        i8 += 4;
+        bad = true;
+        cp = 0;
+        i8 += 1;
       }
-      out += String.fromCodePoint(cp);
+      out += bad ? replacement : String.fromCodePoint(cp);
     }
     return out;
   }

@@ -1,0 +1,102 @@
+name: Bench
+
+# Compares Go benchmarks (Javy engine vs the qjs spike engine) between
+# two refs using benchstat. Manual trigger only -- benchmark runs are
+# noisy on shared runners, so results are directional, not gospel.
+#
+# Default comparison: main (baseline) vs this workflow's ref
+# (candidate). Both are overridable via inputs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_ref:
+        description: 'Baseline ref to benchmark against'
+        required: false
+        default: 'main'
+      candidate_ref:
+        description: 'Candidate ref to benchmark (empty = this ref)'
+        required: false
+        default: ''
+      benchtime:
+        description: 'Go benchmark -benchtime flag (e.g. 100x, 2s)'
+        required: false
+        default: '100x'
+      count:
+        description: 'Go benchmark -count flag (repetitions for benchstat)'
+        required: false
+        default: '6'
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.baseline_ref || 'main' }}
+          path: baseline
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.candidate_ref || github.ref }}
+          path: candidate
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: candidate/go/go.mod
+          cache: false
+
+      - name: Install benchstat
+        run: go install golang.org/x/perf/cmd/benchstat@latest
+
+      - name: Bench baseline (Javy engine + bytecode)
+        working-directory: baseline/go
+        run: |
+          go test -run '^$' -bench . -benchtime ${{ inputs.benchtime }} -count ${{ inputs.count }} ./... > /tmp/baseline.txt
+        env:
+          # Deterministic-ish environment for comparability.
+          GOMAXPROCS: '2'
+
+      - name: Bench baseline (qjs engine)
+        working-directory: baseline/go/qjs
+        run: |
+          if [ -f go.mod ]; then
+            go test -run '^$' -bench . -benchtime ${{ inputs.benchtime }} -count ${{ inputs.count }} ./... > /tmp/baseline-qjs.txt
+          else
+            echo "no qjs module on baseline ref" > /tmp/baseline-qjs.txt
+          fi
+        env:
+          GOMAXPROCS: '2'
+
+      - name: Bench candidate (Javy engine + bytecode)
+        working-directory: candidate/go
+        run: |
+          go test -run '^$' -bench . -benchtime ${{ inputs.benchtime }} -count ${{ inputs.count }} ./... > /tmp/candidate.txt
+        env:
+          GOMAXPROCS: '2'
+
+      - name: Bench candidate (qjs engine)
+        working-directory: candidate/go/qjs
+        run: |
+          if [ -f go.mod ]; then
+            go test -run '^$' -bench . -benchtime ${{ inputs.benchtime }} -count ${{ inputs.count }} ./... > /tmp/candidate-qjs.txt
+          else
+            echo "no qjs module on candidate ref" > /tmp/candidate-qjs.txt
+          fi
+        env:
+          GOMAXPROCS: '2'
+
+      - name: benchstat comparison
+        run: |
+          {
+            echo '## Benchmark comparison (candidate vs baseline)'
+            echo
+            echo '```'
+            benchstat /tmp/baseline.txt /tmp/candidate.txt 2>&1 || true
+            echo
+            benchstat /tmp/baseline-qjs.txt /tmp/candidate-qjs.txt 2>&1 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
